@@ -1,0 +1,234 @@
+import { ethUsdAt, ethUsdNow, findCurve, ledger, parseSetup, quote, transfers, view } from './core.js';
+
+const POLL_MS = 10_000;
+const $ = id => document.getElementById(id);
+const store = {
+  get(key, fallback) {
+    try {
+      return JSON.parse(localStorage.getItem('pozice.' + key)) ?? fallback;
+    } catch {
+      return fallback;
+    }
+  },
+  set(key, value) {
+    try {
+      localStorage.setItem('pozice.' + key, JSON.stringify(value));
+    } catch {
+      /* private mode */
+    }
+  },
+};
+let config = parseSetup(location.hash) ?? store.get('config', null);
+const prefs = store.get('prefs', { sort: 'time', unit: 'eth' });
+const hidden = new Set(store.get('hidden', []));
+const rates = store.get('rates', {}); // ETH price at each buy
+const curves = store.get('curves', {}); // launch of each token; neither ever changes
+const history = { incoming: new Map(), outgoing: new Map(), paid: new Map(), block: 0 };
+const cards = new Map();
+let rows = [];
+let balanceEth = null;
+let ethUsd = null;
+let lastOk = 0;
+let failure = '';
+let showHidden = false;
+let timer = 0;
+let busy = false;
+
+const cz = (n, d) => n.toLocaleString('cs-CZ', { minimumFractionDigits: d, maximumFractionDigits: d });
+const eth = n => cz(n, Math.abs(n) >= 1 ? 3 : 4) + ' ETH';
+const usd = n => (n < 0 ? '−' : '') + '$' + cz(Math.abs(n), Math.abs(n) >= 100 ? 0 : 2);
+const money = n => (prefs.unit === 'usd' && ethUsd ? usd(n * ethUsd) : eth(n));
+const sign = (n, text) => (n > 0 ? '+' : '') + text.replace('-', '−');
+const tone = n => (!n ? '' : n > 0 ? 'up' : 'down');
+function mc(n) {
+  if (n == null) return '—';
+  for (const [limit, unit, d] of [[1e9, 'B', 2], [1e6, 'M', 2], [1e3, 'K', 1]]) if (n >= limit) return '$' + cz(n / limit, d) + unit;
+  return '$' + cz(n, 0);
+}
+function age(ms) {
+  const min = Math.max(0, Math.round((Date.now() - ms) / 60000));
+  if (min < 60) return `před ${min} min`;
+  if (min < 2880) return `před ${Math.floor(min / 60)} h ${min % 60} min`;
+  return `před ${Math.floor(min / 1440)} dny`;
+}
+function put(node, text, cls) {
+  if (node.textContent !== text) node.textContent = text;
+  if (cls !== undefined) {
+    node.classList.remove('up', 'down');
+    if (cls) node.classList.add(cls);
+  }
+}
+
+async function loadHistory() {
+  // A little overlap, so a transfer indexed late is not missed; the maps drop duplicates.
+  const from = Math.max(0, history.block - 600);
+  const [incoming, outgoing, paid] = await Promise.all([
+    transfers(config, 'toAddress', 'erc20', from),
+    transfers(config, 'fromAddress', 'erc20', from),
+    transfers(config, 'fromAddress', 'external', from),
+  ]);
+  for (const [name, list] of Object.entries({ incoming, outgoing, paid }))
+    for (const t of list) {
+      history[name].set(t.uniqueId, t);
+      history.block = Math.max(history.block, Number(t.blockNum));
+    }
+  return ledger({ incoming: [...history.incoming.values()], outgoing: [...history.outgoing.values()], paid: [...history.paid.values()] });
+}
+/** Fills what is still unknown about the positions; failures are tried again next time. */
+async function loadFacts(positions) {
+  for (const p of positions) {
+    try {
+      if (!(p.token in curves)) curves[p.token] = await findCurve(p.token, p.buys[0].block);
+    } catch {
+      /* next time */
+    }
+    for (const b of p.buys) {
+      if (rates[b.at]) continue;
+      try {
+        const rate = await ethUsdAt(b.at);
+        if (rate) rates[b.at] = rate;
+      } catch {
+        /* next time */
+      }
+    }
+  }
+  store.set('curves', curves);
+  store.set('rates', rates);
+}
+async function poll() {
+  if (busy || !config) return;
+  busy = true;
+  clearTimeout(timer);
+  try {
+    const positions = await loadHistory();
+    const price = ethUsdNow().catch(() => ethUsd);
+    const missing = positions.some(p => !(p.token in curves) || p.buys.some(b => !rates[b.at]));
+    const show = async () => {
+      const result = await quote(config, positions, curves);
+      ({ rows, balanceEth } = result);
+      ethUsd = await price;
+      lastOk = Date.now();
+      failure = '';
+      render();
+    };
+    await show();
+    if (missing) {
+      await loadFacts(positions);
+      await show();
+    }
+  } catch {
+    failure = 'Data se nepodařilo načíst. Zkouším to znovu.';
+  }
+  busy = false;
+  renderStatus();
+  if (!document.hidden) timer = setTimeout(poll, POLL_MS);
+}
+
+function createCard(token) {
+  const node = $('card').content.firstElementChild.cloneNode(true);
+  node.querySelector('.gmgn').href = `https://gmgn.ai/robinhood/token/${token}`;
+  const copy = node.querySelector('.copy');
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(token);
+      put(copy, 'Zkopírováno');
+    } catch {
+      put(copy, token);
+    }
+    setTimeout(() => put(copy, 'Kopírovat adresu'), 2500);
+  });
+  node.querySelector('.hide').addEventListener('click', () => {
+    if (!hidden.delete(token)) hidden.add(token);
+    store.set('hidden', [...hidden]);
+    render();
+  });
+  return node;
+}
+function updateCard(node, row, v) {
+  const q = s => node.querySelector(s);
+  put(q('h2'), row.symbol || row.token.slice(0, 8));
+  put(q('.pct'), v.pct == null ? '—' : sign(v.pct, cz(v.pct, Math.abs(v.pct) >= 1000 ? 0 : 1) + ' %'), tone(v.pct));
+  put(q('.from'), mc(v.entryMc));
+  put(q('.to'), mc(v.nowMc), tone(v.pct));
+  put(q('.pnl'), v.pnl == null ? '' : sign(v.pnl, money(v.pnl)), tone(v.pnl));
+  put(
+    q('.cost'),
+    (v.value == null ? 'Cena nedostupná, koupeno za ' : money(v.value) + ' z ') +
+      money(v.cost) +
+      (v.left < 99.5 ? ` · zbývá ${cz(v.left, 0)} %` : '') +
+      (row.buys.length > 1 ? ` · nákupů: ${row.buys.length}` : ''),
+  );
+  put(q('.age'), age(v.at));
+  q('.warn').hidden = !v.wiped;
+  put(q('.hide'), hidden.has(row.token) ? 'Vrátit' : 'Skrýt');
+}
+function render() {
+  const all = rows.map(row => ({ row, v: view(row, rates, ethUsd) }));
+  const key = ({ v }) => (prefs.sort === 'pnl' ? v.pct : prefs.sort === 'value' ? v.value : v.at) ?? -Infinity;
+  // Old tokens nobody prices any more are folded away; a fresh one stays in sight even without a price.
+  const folded = ({ row, v }) => hidden.has(row.token) || (v.value == null && Date.now() - v.at > 3 * 86400000);
+  const shown = all.filter(x => showHidden || !folded(x)).sort((a, b) => key(b) - key(a) || 0);
+  const wanted = new Set(shown.map(x => x.row.token));
+  for (const [token, node] of cards)
+    if (!wanted.has(token)) {
+      node.remove();
+      cards.delete(token);
+    }
+  shown.forEach(({ row, v }, i) => {
+    if (!cards.has(row.token)) cards.set(row.token, createCard(row.token));
+    const node = cards.get(row.token);
+    updateCard(node, row, v);
+    if ($('list').children[i] !== node) $('list').insertBefore(node, $('list').children[i] ?? null);
+  });
+  const held = all.filter(x => !folded(x)).map(x => x.v).filter(v => v.value != null);
+  const sum = f => held.reduce((s, v) => s + v[f], 0);
+  put($('total-value'), money(sum('value')));
+  put($('total-pnl'), held.length ? `${sign(sum('pnl'), money(sum('pnl')))} (${sign(sum('pnl'), cz((sum('pnl') / sum('cost')) * 100, 1) + ' %')})` : '—', tone(sum('pnl')));
+  put($('balance'), balanceEth == null ? '' : `Volné ${eth(balanceEth)}${ethUsd ? ' · ETH ' + usd(ethUsd) : ''}`);
+  $('empty').hidden = shown.length > 0 || !lastOk;
+  const count = all.filter(folded).length;
+  $('toggle-hidden').hidden = !count;
+  put($('toggle-hidden'), showHidden ? 'Schovat skryté' : `Zobrazit skryté a bez ceny (${count})`);
+}
+function renderStatus() {
+  const seconds = Math.round((Date.now() - lastOk) / 1000);
+  const stale = lastOk > 0 && seconds >= 25;
+  put($('status'), !lastOk ? 'načítám…' : stale ? `data stará ${seconds} s` : 'živě', stale ? 'down' : '');
+  $('error').hidden = !failure;
+  put($('error'), failure);
+}
+
+for (const name of ['sort', 'unit']) {
+  const buttons = [...$(name).children];
+  const mark = () => buttons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === prefs[name])));
+  for (const b of buttons)
+    b.addEventListener('click', () => {
+      prefs[name] = b.dataset.v;
+      store.set('prefs', prefs);
+      mark();
+      render();
+    });
+  mark();
+}
+$('toggle-hidden').addEventListener('click', () => {
+  showHidden = !showHidden;
+  render();
+});
+function start() {
+  $('setup').hidden = !!config;
+  $('app').hidden = !config;
+  if (!config) return;
+  store.set('config', config);
+  poll();
+}
+$('setup').addEventListener('submit', event => {
+  event.preventDefault();
+  config = parseSetup($('link').value);
+  put($('setup-error'), config ? '' : 'Tohle není odkaz s nastavením.');
+  // The setup stays in the address too, so a home-screen icon carries it along.
+  if (config) window.history.replaceState(null, '', `#${config.wallet}/${config.key}`);
+  start();
+});
+document.addEventListener('visibilitychange', () => (document.hidden ? clearTimeout(timer) : poll()));
+setInterval(renderStatus, 1000);
+start();

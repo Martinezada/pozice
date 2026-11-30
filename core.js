@@ -1,0 +1,201 @@
+// Reads everything from public sources, straight from the browser. Nothing here can trade:
+// there is no key that could, and no private key anywhere.
+export const PUBLIC_RPC = 'https://rpc.mainnet.chain.robinhood.com';
+const FACTORY = '0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e';
+const LAUNCH = '0x8d4aad4953d0ca700d468f3753aa14432d1b35b43ec6409f051fb6aa43a89607';
+const SPAN = 9_900_000; // the RPC allows 10M blocks for an address-filtered query
+const ZERO = '0'.repeat(40);
+const pad = address => address.slice(2).padStart(64, '0');
+const toHex = n => '0x' + n.toString(16);
+
+/** `#<wallet>/<alchemy key>`, or a whole link containing it. */
+export function parseSetup(text) {
+  const m = /#(0x[0-9a-fA-F]{40})\/([A-Za-z0-9_-]{10,64})\s*$/.exec(String(text ?? ''));
+  return m ? { wallet: m[1].toLowerCase(), key: m[2] } : null;
+}
+
+async function getJson(url, options = {}) {
+  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  return response.json();
+}
+const post = (url, body) =>
+  getJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+/** Batched RPC calls; a failed call is null. */
+export async function rpc(calls) {
+  const out = [];
+  for (let i = 0; i < calls.length; i += 25) {
+    const part = calls.slice(i, i + 25);
+    const answers = await post(PUBLIC_RPC, part.map(([method, params], id) => ({ jsonrpc: '2.0', id, method, params })));
+    if (!Array.isArray(answers)) throw new Error('RPC');
+    const byId = new Map(answers.map(a => [a.id, a.result ?? null]));
+    part.forEach((_, id) => out.push(byId.get(id) ?? null));
+  }
+  return out;
+}
+const call = (to, data) => ['eth_call', [{ to, data }, 'latest']];
+const big = value => (/^0x[0-9a-f]+$/i.test(value ?? '') ? BigInt(value) : null);
+const units = (value, decimals) => (value === null ? null : Number(value) / 10 ** decimals);
+
+/** One kind of transfer of the wallet from `fromBlock` on, oldest first. */
+export async function transfers(config, direction, category, fromBlock) {
+  const out = [];
+  let pageKey;
+  do {
+    const params = {
+      [direction]: config.wallet, category: [category], fromBlock: toHex(fromBlock), order: 'asc',
+      withMetadata: true, excludeZeroValue: true, maxCount: '0x3e8', ...(pageKey && { pageKey }),
+    };
+    const answer = await post(`https://robinhood-mainnet.g.alchemy.com/v2/${config.key}`, {
+      jsonrpc: '2.0', id: 1, method: 'alchemy_getAssetTransfers', params: [params],
+    });
+    if (!answer.result) throw new Error('Alchemy');
+    out.push(...answer.result.transfers);
+    pageKey = answer.result.pageKey;
+  } while (pageKey && out.length < 20_000);
+  return out;
+}
+
+/** Open positions by the average-cost method. A buy is a token arriving in a transaction in which
+ * the wallet itself paid ETH, so airdropped spam never becomes a position. A position restarts
+ * once it has been sold out.
+ */
+export function ledger({ incoming, outgoing, paid }) {
+  const ethByTx = new Map();
+  for (const t of paid) ethByTx.set(t.hash, (ethByTx.get(t.hash) ?? 0) + (Number(t.value) || 0));
+  const events = [...incoming.map(t => ({ ...t, sign: 1 })), ...outgoing.map(t => ({ ...t, sign: -1 }))]
+    .map(t => ({
+      sign: t.sign,
+      hash: t.hash,
+      block: Number(t.blockNum),
+      at: Date.parse(t.metadata?.blockTimestamp),
+      token: t.rawContract?.address?.toLowerCase(),
+      decimals: Number(t.rawContract?.decimal ?? 18),
+      symbol: t.asset ?? '',
+      qty: units(big(t.rawContract?.value), Number(t.rawContract?.decimal ?? 18)),
+    }))
+    .filter(e => /^0x[0-9a-f]{40}$/.test(e.token ?? '') && e.qty > 0)
+    .sort((a, b) => a.block - b.block || b.sign - a.sign);
+  const open = new Map();
+  for (const e of events) {
+    let p = open.get(e.token);
+    if (e.sign > 0) {
+      const eth = ethByTx.get(e.hash);
+      if (!eth) continue;
+      if (!p) open.set(e.token, (p = { token: e.token, symbol: e.symbol, decimals: e.decimals, qty: 0, bought: 0, eth: 0, buys: [] }));
+      p.qty += e.qty;
+      p.bought += e.qty;
+      p.eth += eth;
+      p.buys.push({ at: e.at, block: e.block, eth, qty: e.qty });
+    } else if (p) {
+      p.qty -= e.qty;
+      if (p.qty < p.bought * 0.002) open.delete(e.token);
+    }
+  }
+  return [...open.values()];
+}
+
+/** The Pons V2 launch of a token: its curve and how much ETH it raises. null = not a Pons token. */
+export async function findCurve(token, block) {
+  for (let to = block; to > 0; to -= SPAN + 1) {
+    const [logs] = await rpc([
+      ['eth_getLogs', [{ address: FACTORY, topics: [LAUNCH, '0x' + pad(token)], fromBlock: toHex(Math.max(0, to - SPAN)), toBlock: toHex(to) }]],
+    ]);
+    if (logs === null) throw new Error('RPC');
+    if (logs.length) return readLaunch(logs[0]);
+    if (block - to > 4 * SPAN) break;
+  }
+  return null;
+}
+export function readLaunch(log) {
+  const words = log.data.slice(2).match(/.{64}/g);
+  return {
+    curve: '0x' + log.topics[2].slice(26),
+    // Only ETH-quoted curves can be priced from the curve; the rest goes through DexScreener.
+    target: words[0].slice(24) === ZERO ? units(BigInt('0x' + words[2]), 18) : null,
+  };
+}
+/** ETH price of one token on the curve: constant product, virtual reserves target/2.5 × 1e9. */
+export const curvePrice = (target, left) => ((target / 2.5) * 1e9) / left ** 2;
+
+/** Balances, supplies and prices of the positions, plus the wallet's ETH. */
+export async function quote(config, positions, curves) {
+  const calls = [['eth_getBalance', [config.wallet, 'latest']]];
+  for (const p of positions) {
+    const curve = curves[p.token]?.curve;
+    calls.push(call(p.token, '0x70a08231' + pad(config.wallet)), call(p.token, '0x18160ddd'));
+    calls.push(call(p.token, '0x70a08231' + pad(curve ?? p.token)));
+  }
+  const answers = await rpc(calls);
+  const rows = positions.map((p, i) => {
+    const [balance, supply, left] = answers.slice(1 + i * 3, 4 + i * 3).map(big);
+    const info = curves[p.token];
+    const onCurve = info?.target && left !== null && left > 0n ? units(left, p.decimals) : null;
+    return {
+      ...p,
+      balance: units(balance, p.decimals),
+      supply: units(supply, p.decimals),
+      priceEth: onCurve ? curvePrice(info.target, onCurve) : null,
+      phase: onCurve ? 'curve' : 'pool',
+    };
+  });
+  const pool = rows.filter(r => r.priceEth === null).map(r => r.token);
+  const pairs = new Map();
+  for (let i = 0; i < pool.length; i += 30) {
+    try {
+      const list = await getJson('https://api.dexscreener.com/tokens/v1/robinhood/' + pool.slice(i, i + 30).join(','));
+      for (const [token, price] of bestPools(list)) pairs.set(token, price);
+    } catch {
+      /* those tokens show no price this time */
+    }
+  }
+  for (const row of rows) row.priceEth ??= pairs.get(row.token) ?? null;
+  return { balanceEth: units(big(answers[0]), 18), rows };
+}
+/** Price in ETH from each token's deepest ETH pool. */
+export function bestPools(list) {
+  const best = new Map();
+  for (const p of Array.isArray(list) ? list : []) {
+    const token = String(p.baseToken?.address ?? '').toLowerCase();
+    const price = Number(p.priceNative);
+    const depth = Number(p.liquidity?.usd ?? 0);
+    if (!/^(W?ETH)$/i.test(p.quoteToken?.symbol ?? '') || !(price > 0)) continue;
+    if (!best.has(token) || best.get(token).depth < depth) best.set(token, { price, depth });
+  }
+  return new Map([...best].map(([token, b]) => [token, b.price]));
+}
+
+export async function ethUsdNow() {
+  const price = Number((await getJson('https://api.exchange.coinbase.com/products/ETH-USD/ticker')).price);
+  if (!(price > 0)) throw new Error('Coinbase');
+  return price;
+}
+/** ETH price in the minute of a buy. */
+export async function ethUsdAt(ms) {
+  const t = Math.floor(ms / 1000);
+  const start = Math.floor(t / 60) * 60 - 600;
+  const list = await getJson(`https://api.exchange.coinbase.com/products/ETH-USD/candles?granularity=60&start=${start}&end=${start + 660}`);
+  const candle = list.filter(c => c[0] <= t).sort((a, b) => b[0] - a[0])[0];
+  return candle ? (candle[1] + candle[2]) / 2 : null;
+}
+
+/** What a card shows; null where something is not known. `rates`: buy time -> ETH price. */
+export function view(row, rates, ethUsd) {
+  const avg = row.eth / row.bought;
+  const value = row.priceEth === null || row.balance === null ? null : row.priceEth * row.balance;
+  const cost = avg * row.qty;
+  const usd = row.buys.map(b => (rates[b.at] ? b.eth * rates[b.at] : null));
+  return {
+    value,
+    cost,
+    pnl: value === null ? null : value - cost,
+    pct: value === null ? null : (value / cost - 1) * 100,
+    entryMc: row.supply && usd.every(u => u !== null) ? (usd.reduce((a, b) => a + b, 0) / row.bought) * row.supply : null,
+    nowMc: row.supply && row.priceEth && ethUsd ? row.priceEth * ethUsd * row.supply : null,
+    left: Math.min(100, (row.qty / row.bought) * 100),
+    // Some scam tokens lower a holder's balance without any transfer.
+    wiped: row.balance !== null && row.balance < row.qty * 0.98,
+    at: row.buys[0].at,
+  };
+}

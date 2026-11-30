@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; connect-src https://rpc.mainnet.chain.robinhood.com https://robinhood-mainnet.g.alchemy.com https://api.dexscreener.com https://api.exchange.coinbase.com">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#101312">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Pozice">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+<title>Pozice</title>
+</head>
+<body>
+<form id="setup" hidden>
+  <h1>Pozice</h1>
+  <label for="link">Vlož odkaz s nastavením</label>
+  <input id="link" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+  <button type="submit">Otevřít</button>
+  <p id="setup-error" role="alert"></p>
+</form>
+<main id="app" hidden>
+  <header>
+    <div class="total"><span class="muted">Drženo</span><strong id="total-value">—</strong><strong id="total-pnl"></strong></div>
+    <div class="sub"><span id="balance" class="muted"></span><span id="status" class="muted" role="status"></span></div>
+    <div class="tools">
+      <div class="seg" id="sort" role="group" aria-label="Řazení"><button data-v="time">Nové</button><button data-v="pnl">Zisk %</button><button data-v="value">Hodnota</button></div>
+      <div class="seg" id="unit" role="group" aria-label="Měna zisku"><button data-v="eth">ETH</button><button data-v="usd">USD</button></div>
+    </div>
+  </header>
+  <p id="error" role="alert" hidden></p>
+  <section id="list"></section>
+  <p id="empty" class="muted" hidden>Nic nedržíš.</p>
+  <button id="toggle-hidden" hidden></button>
+</main>
+<template id="card">
+  <article>
+    <div class="top"><h2></h2><span class="pct"></span></div>
+    <div class="mc"><span class="lbl">MC</span><span class="from"></span><span class="arrow">→</span><span class="to"></span><span class="pnl"></span></div>
+    <div class="meta"><span class="cost"></span><span class="age"></span></div>
+    <p class="warn" hidden>Na walletce je méně tokenů, než jsi koupil. Token mohl zůstatek smazat.</p>
+    <div class="links"><button type="button" class="copy">Kopírovat adresu</button><button type="button" class="hide">Skrýt</button><a class="gmgn" target="_blank" rel="noopener noreferrer">GMGN</a></div>
+  </article>
+</template>
+<script src="app.js" type="module"></script>
+</body>
+</html>
