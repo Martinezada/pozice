@@ -49,7 +49,11 @@ function age(ms) {
   const min = Math.max(0, Math.round((Date.now() - ms) / 60000));
   if (min < 60) return `před ${min} min`;
   if (min < 2880) return `před ${Math.floor(min / 60)} h ${min % 60} min`;
-  return `před ${Math.floor(min / 1440)} dny`;
+  return `před ${Math.floor(min / 1440)} ${min < 7200 ? 'dny' : 'dní'}`;
+}
+function ago(ms) {
+  const min = Math.max(0, Math.round((Date.now() - ms) / 60000));
+  return min < 60 ? `${min} min` : min < 2880 ? `${Math.floor(min / 60)} h` : `${Math.floor(min / 1440)} d`;
 }
 function put(node, text, cls) {
   if (node.textContent !== text) node.textContent = text;
@@ -158,6 +162,7 @@ function updateCard(node, row, v) {
       (v.left < 99.5 ? ` · zbývá ${cz(v.left, 0)} %` : '') +
       (row.buys.length > 1 ? ` · nákupů: ${row.buys.length}` : ''),
   );
+  put(q('.ago'), ago(v.at));
   put(q('.age'), age(v.at));
   q('.warn').hidden = !v.wiped;
   put(q('.hide'), hidden.has(row.token) ? 'Vrátit' : 'Skrýt');
