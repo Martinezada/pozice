@@ -56,7 +56,10 @@ test('the copied wallet is the one that received the token just before', () => {
   const [curve, target, other, me] = ['c', '1', '2', 'a'];
   const list = recipients([log(99, curve, target), log(97, curve, other), log(98, target, curve), log(90, curve, '3'), log(100, curve, '4'), log(100, curve, me)], a(me), 100);
   assert.deepEqual(list.map(r => [r.address, r.pass]).sort(), [[a('1'), true], [a('2'), false], [a('c'), true]]);
-  // A task wallet wins even when it also sold; without one, only plain buyers are possible.
-  assert.deepEqual(pickCopied(list, new Map([['1111111111', 'X']])), [{ address: a('1'), name: 'X' }]);
-  assert.deepEqual(pickCopied(list, new Map()).map(c => c.address), [a('2')]);
+  // A known wallet wins even when it also sold; without one, only plain buyers are possible.
+  assert.deepEqual(pickCopied(list, x => x === a('1')), { addresses: [a('1')], sole: true, others: true });
+  assert.deepEqual(pickCopied(list, () => false), { addresses: [a('2')], sole: true, others: false });
+  const two = recipients([log(99, curve, other), log(98, curve, '5')], a(me), 100);
+  assert.deepEqual([pickCopied(two, () => false).addresses.length, pickCopied(two, () => false).sole], [2, false]);
+  assert.deepEqual(pickCopied(two, x => x === a('5')), { addresses: [a('5')], sole: false, others: true });
 });

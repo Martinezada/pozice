@@ -43,10 +43,12 @@ export async function buyersBefore(token, wallet, block) {
   const filter = { address: token, topics: [TRANSFER], fromBlock: toHex(block - 60), toBlock: toHex(block) };
   return recipients((await rpc([['eth_getLogs', [filter]]], true))[0] ?? [], wallet, block);
 }
-/** Candidates for the copied wallet. Wallets of the user's own tasks win; otherwise every buyer is possible. */
-export function pickCopied(list, names) {
-  const known = list.filter(r => names.has(r.address.slice(2, 12)));
-  return (known.length ? known : list.filter(r => !r.pass)).map(r => ({ address: r.address, name: names.get(r.address.slice(2, 12)) ?? '' }));
+/** Candidates for the copied wallet. Wallets known to be copied win; otherwise every plain buyer is
+ * possible. `sole`: the only plain buyer. `others`: a known wallet won, but it was not the only buyer. */
+export function pickCopied(list, known) {
+  const plain = list.filter(r => !r.pass).map(r => r.address);
+  const mine = list.map(r => r.address).filter(a => known(a));
+  return { addresses: mine.length ? mine : plain, sole: plain.length === 1, others: mine.length > 0 && plain.some(a => !mine.includes(a)) };
 }
 
 async function getJson(url, options = {}) {

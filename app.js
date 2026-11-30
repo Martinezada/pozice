@@ -1,4 +1,4 @@
-import { buyersBefore, ethUsdAt, ethUsdNow, findCurve, ledger, parseNames, parseSetup, pickCopied, quote, transfers, usdCzkNow, view } from './core.js?v=8';
+import { buyersBefore, ethUsdAt, ethUsdNow, findCurve, ledger, parseNames, parseSetup, pickCopied, quote, transfers, usdCzkNow, view } from './core.js?v=9';
 
 const POLL_MS = 10_000;
 const $ = id => document.getElementById(id);
@@ -25,6 +25,7 @@ let names = parseNames(config?.names ?? '');
 function withNames(setup) {
   return setup && !setup.names && saved?.names && saved.wallet === setup.wallet ? { ...setup, names: saved.names } : setup;
 }
+const labels = store.get('labels', {}); // address -> { name, sure }, named by hand on this phone
 const before = store.get('before', {}); // who bought right before each of our buys
 const prefs = store.get('prefs', { sort: 'time', unit: 'eth' });
 if (prefs.sort !== 'pnl') prefs.sort = 'time';
@@ -156,37 +157,73 @@ function saveHidden() {
   store.set('kept', [...kept]);
   render();
 }
+const nameOf = a => labels[a]?.name || names.get(a.slice(2, 12)) || '';
+// A label of mine proves nothing by itself: it counts once the wallet was the only possible one.
+const isKnown = a => names.has(a.slice(2, 12)) || !!labels[a]?.sure;
 /** Fills in whom the buys of a token copied; runs when its card is opened. */
 async function showCopied(token, node) {
   const line = node.querySelector('.who');
   const row = rows.find(r => r.token === token);
-  if (!row) return;
+  if (!row || line.querySelector('form')) return;
   if (!line.textContent) line.textContent = 'Kopie: hledám…';
   try {
-    const found = new Map();
-    let unsure = 0;
+    const found = new Set();
+    let unsure = false;
+    let likely = false;
     for (const b of row.buys) {
       const key = `${token}:${b.block}`;
       before[key] ??= await buyersBefore(token, config.wallet, b.block);
-      const list = pickCopied(before[key], names);
-      if (list.length !== 1) unsure++;
+      const pick = pickCopied(before[key], isKnown);
+      const only = pick.addresses.length === 1 ? pick.addresses[0] : null;
+      if (pick.sole && only && labels[only] && !labels[only].sure) {
+        labels[only].sure = true;
+        store.set('labels', labels);
+      }
+      unsure ||= !only;
+      likely ||= pick.others;
       // More than a few equally possible buyers say nothing.
-      if (list.length <= 4) for (const c of list) found.set(c.address, c);
+      if (pick.addresses.length <= 4) for (const a of pick.addresses) found.add(a);
     }
     store.set('before', before);
-    const links = [...found.values()].map(c => {
-      const a = document.createElement('a');
-      a.textContent = c.name || `${c.address.slice(0, 6)}…${c.address.slice(-4)}`;
-      a.href = `https://gmgn.ai/robinhood/address/${c.address}`;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      return a;
-    });
-    const label = !links.length ? 'Kopie: nejde jednoznačně určit' : unsure ? 'Kopie, jedna z možností: ' : 'Kopie: ';
-    line.replaceChildren(label, ...links.flatMap((a, i) => (i ? [', ', a] : [a])));
+    const label = !found.size ? 'Kopie: nejde jednoznačně určit' : unsure ? 'Kopie, jedna z možností:' : likely ? 'Kopie nejspíš:' : 'Kopie:';
+    line.replaceChildren(label, ...[...found].map(a => copiedWallet(a, () => showCopied(token, node), line)));
   } catch {
     line.textContent = 'Kopie: nepodařilo se načíst, zavři a otevři řádek';
   }
+}
+const make = (tag, props, ...children) => {
+  const el = Object.assign(document.createElement(tag), props);
+  el.append(...children);
+  return el;
+};
+/** A link to the wallet with a pencil that names it. */
+function copiedWallet(address, done, line) {
+  const short = `${address.slice(0, 6)}…${address.slice(-4)}`;
+  const link = make('a', { href: `https://gmgn.ai/robinhood/address/${address}`, target: '_blank', rel: 'noopener noreferrer' }, nameOf(address) || short);
+  const pencil = make('button', { type: 'button', className: 'pencil', title: 'Pojmenovat' }, '✎\ufe0e');
+  pencil.setAttribute('aria-label', `Pojmenovat ${nameOf(address) || short}`);
+  pencil.addEventListener('click', () => {
+    const input = make('input', { value: nameOf(address), maxLength: 40, placeholder: short, autocomplete: 'off', enterKeyHint: 'done' });
+    input.setAttribute('aria-label', `Název walletky ${short}`);
+    const cancel = make('button', { type: 'button' }, 'Zrušit');
+    const form = make('form', {}, input, make('button', { type: 'submit' }, 'Uložit'), cancel);
+    const close = () => {
+      form.remove();
+      done();
+    };
+    cancel.addEventListener('click', close);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const name = input.value.trim();
+      if (name) labels[address] = { name, sure: !!labels[address]?.sure };
+      else delete labels[address];
+      store.set('labels', labels);
+      close();
+    });
+    line.replaceChildren(form);
+    input.focus();
+  });
+  return make('span', {}, link, pencil);
 }
 function createCard(token) {
   const node = $('card').content.firstElementChild.cloneNode(true);

@@ -45,6 +45,13 @@ details[open] h2 { white-space:normal; overflow-wrap:anywhere; }
 .mc .pnl { margin-left:auto; font-size:13px; white-space:nowrap; }
 .meta { color:var(--muted); padding:0 12px; } .age { white-space:nowrap; }
 .who { padding:4px 12px 0; font-size:13px; color:var(--muted); overflow-wrap:anywhere; }
+.who { display:flex; flex-wrap:wrap; align-items:center; gap:0 8px; }
+.who > span { display:inline-flex; align-items:center; min-width:0; }
+.who button { border:0; background:none; min-height:40px; padding:0 8px; color:var(--muted); }
+.who .pencil { font-size:16px; min-width:40px; }
+.who form { display:flex; gap:4px; width:100%; padding:4px 0; }
+.who input { color:var(--text); flex:1; min-width:0; font-size:16px; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:7px 10px; }
+.who button[type=submit] { color:var(--gold); font-weight:600; }
 .who a { color:var(--text); font-weight:600; text-decoration:none; }
 .warn { color:var(--down); font-size:12px; padding:0 12px 8px; }
 .links { display:flex; align-items:center; gap:16px; font-size:13px; padding:0 12px; }
