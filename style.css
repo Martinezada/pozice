@@ -7,15 +7,26 @@ button,input { font:inherit; color:inherit; touch-action:manipulation; }
 :focus-visible { outline:2px solid var(--text); outline-offset:2px; }
 .muted { color:var(--muted); } .up { color:var(--up) !important; } .down { color:var(--down) !important; }
 main,#setup { max-width:640px; margin:0 auto; }
-header { position:sticky; top:0; z-index:1; background:var(--bg); padding:8px 0; }
-.total { display:flex; align-items:baseline; gap:4px 8px; flex-wrap:wrap; }
-.total strong { font-size:16px; } #total-pnl { margin-left:auto; }
-.sub,.tools,.meta { display:flex; justify-content:space-between; gap:8px; }
-.sub { font-size:12px; align-items:center; }
-#balance b { color:var(--gold); font-weight:600; }
+header { padding-top:8px; }
+.tools,.meta { display:flex; justify-content:space-between; gap:8px; }
+.panel { background:linear-gradient(160deg,#1f2623,#161b19); border:1px solid var(--line); border-radius:14px; padding:10px 14px; }
+.panel strong { white-space:nowrap; }
+.cap { display:flex; align-items:center; justify-content:space-between; gap:6px; color:var(--muted); font-size:12px; line-height:1.3; white-space:nowrap; }
+.right { display:flex; align-items:center; gap:8px; }
+.sum { display:flex; align-items:baseline; flex-wrap:wrap; gap:0 10px; margin-top:2px; color:var(--gold); }
+#total { font-size:28px; line-height:1.15; font-weight:700; letter-spacing:-.02em; }
+#czk { font-size:16px; font-weight:600; white-space:nowrap; }
+.gold { color:var(--gold); }
+.stats { display:flex; justify-content:space-between; margin-top:8px; padding-top:8px; border-top:1px solid var(--line); }
+.stats > div { flex:1 1 auto; padding:0 6px 0 12px; border-left:1px solid var(--line); }
+.stats > div:first-child { padding-left:0; border-left:0; }
+.stats > div:last-child { padding-right:0; }
+.stats .cap { justify-content:flex-start; gap:5px; }
+.stats strong { display:block; font-size:14px; line-height:1.3; font-weight:600; margin-top:1px; }
 #status { flex:none; width:9px; height:9px; border-radius:50%; background:var(--muted); overflow:hidden; text-indent:20px; white-space:nowrap; }
 #status.up { background:var(--up); } #status.down { background:var(--down); }
- .meta { font-size:13px; } .tools { margin-top:6px; }
+ .meta { font-size:13px; } .tools { position:sticky; top:0; z-index:1; background:var(--bg); padding:8px 0; }
+@media (max-width:350px) { .panel { padding:10px; } .stats strong { font-size:13px; } .stats > div { padding-left:8px; } }
 .seg { display:flex; background:var(--card); border-radius:9px; padding:2px; }
 .seg button { border:0; background:none; padding:8px 10px; border-radius:7px; font-size:13px; color:var(--muted); white-space:nowrap; }
 .seg button[aria-pressed=true] { background:var(--line); color:var(--text); font-weight:600; }
@@ -27,11 +38,14 @@ summary::-webkit-details-marker { display:none; }
 h2 { font-size:15px; min-width:0; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 details[open] h2 { white-space:normal; overflow-wrap:anywhere; }
 .ago { color:var(--muted); font-size:12px; white-space:nowrap; }
+.in { font-size:13px; color:var(--gold); font-weight:600; white-space:nowrap; }
 .pct { margin-left:auto; font-size:17px; line-height:1.2; font-weight:700; white-space:nowrap; }
 .mc { display:flex; align-items:baseline; gap:6px; flex-wrap:wrap; font-size:15px; line-height:1.3; margin-top:2px; }
 .mc .lbl,.mc .arrow { color:var(--muted); } .mc .lbl { font-size:12px; } .mc .to { font-weight:700; }
 .mc .pnl { margin-left:auto; font-size:13px; white-space:nowrap; }
 .meta { color:var(--muted); padding:0 12px; } .age { white-space:nowrap; }
+.who { padding:4px 12px 0; font-size:13px; color:var(--muted); overflow-wrap:anywhere; }
+.who a { color:var(--text); font-weight:600; text-decoration:none; }
 .warn { color:var(--down); font-size:12px; padding:0 12px 8px; }
 .links { display:flex; align-items:center; gap:16px; font-size:13px; padding:0 12px; }
 .links button,.links a { border:0; background:none; padding:10px 0; min-height:40px; color:var(--muted); text-decoration:none; overflow-wrap:anywhere; text-align:left; }

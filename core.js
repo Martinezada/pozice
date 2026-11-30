@@ -8,10 +8,45 @@ const ZERO = '0'.repeat(40);
 const pad = address => address.slice(2).padStart(64, '0');
 const toHex = n => '0x' + n.toString(16);
 
-/** `#<wallet>/<alchemy key>`, or a whole link containing it. */
+/** `#<wallet>/<alchemy key>[/<names>]`, or a whole link containing it. */
 export function parseSetup(text) {
-  const m = /#(0x[0-9a-fA-F]{40})\/([A-Za-z0-9_-]{10,64})\s*$/.exec(String(text ?? ''));
-  return m ? { wallet: m[1].toLowerCase(), key: m[2] } : null;
+  const m = /#(0x[0-9a-fA-F]{40})\/([A-Za-z0-9_-]{10,64})(?:\/([A-Za-z0-9_-]{4,6000}))?\s*$/.exec(String(text ?? ''));
+  return m ? { wallet: m[1].toLowerCase(), key: m[2], ...(m[3] && { names: m[3] }) } : null;
+}
+/** Names of the copied wallets: base64url lines of `<first 10 hex digits> <name>`; the name may be empty. */
+export function parseNames(text) {
+  try {
+    const bytes = Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+    const lines = new TextDecoder().decode(bytes).split('\n');
+    return new Map(lines.filter(l => /^[0-9a-f]{10}( |$)/.test(l)).map(l => [l.slice(0, 10), l.slice(11).trim()]));
+  } catch {
+    return new Map();
+  }
+}
+const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+/** Who received the token 1-4 blocks before the copy landed: the copied wallet is among them.
+ * The sender of the transaction is no use, a relayer sends it for some wallets.
+ * `pass` marks addresses that also send the token on (curve, router), so they are not buyers. */
+export function recipients(logs, wallet, block) {
+  const at = (l, i) => '0x' + l.topics[i].slice(26).toLowerCase();
+  const full = logs.filter(l => l.topics?.length === 3);
+  const froms = new Set(full.map(l => at(l, 1)));
+  const out = new Map();
+  for (const l of full) {
+    const gap = block - Number(l.blockNumber);
+    const to = at(l, 2);
+    if (gap >= 1 && gap <= 4 && to !== wallet && to !== '0x' + ZERO) out.set(to, froms.has(to));
+  }
+  return [...out].map(([address, pass]) => ({ address, pass }));
+}
+export async function buyersBefore(token, wallet, block) {
+  const filter = { address: token, topics: [TRANSFER], fromBlock: toHex(block - 60), toBlock: toHex(block) };
+  return recipients((await rpc([['eth_getLogs', [filter]]], true))[0] ?? [], wallet, block);
+}
+/** Candidates for the copied wallet. Wallets of the user's own tasks win; otherwise every buyer is possible. */
+export function pickCopied(list, names) {
+  const known = list.filter(r => names.has(r.address.slice(2, 12)));
+  return (known.length ? known : list.filter(r => !r.pass)).map(r => ({ address: r.address, name: names.get(r.address.slice(2, 12)) ?? '' }));
 }
 
 async function getJson(url, options = {}) {

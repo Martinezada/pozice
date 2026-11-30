@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bestPools, curvePrice, ledger, parseSetup, view } from '../core.js';
+import { bestPools, curvePrice, ledger, parseNames, parseSetup, pickCopied, recipients, view } from '../core.js';
 
 const A = '0x' + 'a'.repeat(40);
 const move = (hash, block, qty, token = A) => ({
@@ -41,4 +41,22 @@ test('curve price matches a price TradeWiz reported', () => {
 test('the deepest ETH pool wins', () => {
   const pool = (priceNative, usd, symbol = 'ETH') => ({ baseToken: { address: A }, quoteToken: { symbol }, priceNative, liquidity: { usd } });
   assert.equal(bestPools([pool('1', 10), pool('2', 50), pool('9', 999, 'USDG')]).get(A), 2);
+});
+
+test('names travel in the setup link', () => {
+  const names = Buffer.from('1111111111 Jméno ž 👀\n2222222222\nbad line').toString('base64url');
+  const setup = parseSetup(`#${A}/abcDEF_1234/${names}`);
+  assert.equal(setup.names, names);
+  assert.deepEqual([...parseNames(names)], [['1111111111', 'Jméno ž 👀'], ['2222222222', '']]);
+  assert.equal(parseNames('%%%').size, 0);
+});
+test('the copied wallet is the one that received the token just before', () => {
+  const a = d => '0x' + d.repeat(40);
+  const log = (block, from, to) => ({ blockNumber: '0x' + block.toString(16), topics: ['0x', a(from), a(to)].map((t, i) => (i ? '0x' + t.slice(2).padStart(64, '0') : t)) });
+  const [curve, target, other, me] = ['c', '1', '2', 'a'];
+  const list = recipients([log(99, curve, target), log(97, curve, other), log(98, target, curve), log(90, curve, '3'), log(100, curve, '4'), log(100, curve, me)], a(me), 100);
+  assert.deepEqual(list.map(r => [r.address, r.pass]).sort(), [[a('1'), true], [a('2'), false], [a('c'), true]]);
+  // A task wallet wins even when it also sold; without one, only plain buyers are possible.
+  assert.deepEqual(pickCopied(list, new Map([['1111111111', 'X']])), [{ address: a('1'), name: 'X' }]);
+  assert.deepEqual(pickCopied(list, new Map()).map(c => c.address), [a('2')]);
 });

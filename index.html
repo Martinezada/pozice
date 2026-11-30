@@ -12,7 +12,7 @@
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <!-- Raise v in all three places (style, app, core in app.js) with every change, or phones mix old and new files. -->
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=8">
 <title>Pozice</title>
 </head>
 <body>
@@ -25,13 +25,20 @@
 </form>
 <main id="app" hidden>
   <header>
-    <div class="total"><span class="muted">Drženo</span><strong id="total-value">—</strong><strong id="total-pnl"></strong></div>
-    <div class="sub"><span id="balance" class="muted"></span><span id="status" role="status"></span></div>
-    <div class="tools">
-      <div class="seg" id="sort" role="group" aria-label="Řazení"><button data-v="time">Nové</button><button data-v="pnl">Zisk %</button></div>
-      <div class="seg" id="unit" role="group" aria-label="Měna zisku"><button data-v="eth">ETH</button><button data-v="usd">USD</button></div>
+    <div class="panel">
+      <div class="cap"><span>Celkem</span><span class="right"><span id="eth-price"></span><span id="status" role="status"></span></span></div>
+      <div class="sum"><strong id="total">—</strong><span id="czk"></span></div>
+      <div class="stats">
+        <div><span class="cap">Drženo</span><strong id="total-value">—</strong></div>
+        <div><span class="cap">Volné</span><strong id="balance" class="gold">—</strong></div>
+        <div><span class="cap">Zisk <span id="total-pct"></span></span><strong id="total-pnl">—</strong></div>
+      </div>
     </div>
   </header>
+  <div class="tools">
+    <div class="seg" id="sort" role="group" aria-label="Řazení"><button data-v="time">Nové</button><button data-v="pnl">Zisk %</button></div>
+    <div class="seg" id="unit" role="group" aria-label="Měna zisku"><button data-v="eth">ETH</button><button data-v="usd">USD</button></div>
+  </div>
   <p id="error" role="alert" hidden></p>
   <section id="list"></section>
   <p id="empty" class="muted" hidden>Nic nedržíš.</p>
@@ -42,16 +49,17 @@
   <article>
     <details name="card">
     <summary>
-      <span class="top"><h2></h2><span class="ago"></span><span class="pct"></span></span>
+      <span class="top"><h2></h2><span class="ago"></span><span class="in"></span><span class="pct"></span></span>
       <span class="mc"><span class="lbl">MC</span><span class="from"></span><span class="arrow">→</span><span class="to"></span><span class="pnl"></span></span>
     </summary>
     <div class="meta"><span class="cost"></span><span class="age"></span></div>
+    <p class="who"></p>
     <div class="links"><button type="button" class="copy">Kopírovat adresu</button><button type="button" class="hide">Skrýt</button><a class="gmgn" target="_blank" rel="noopener noreferrer">GMGN</a></div>
     </details>
     <button type="button" class="restore">Vrátit</button>
     <p class="warn" hidden>Na walletce je méně tokenů, než jsi koupil. Token mohl zůstatek smazat.</p>
   </article>
 </template>
-<script src="app.js?v=6" type="module"></script>
+<script src="app.js?v=8" type="module"></script>
 </body>
 </html>

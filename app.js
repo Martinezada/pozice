@@ -1,4 +1,4 @@
-import { ethUsdAt, ethUsdNow, findCurve, ledger, parseSetup, quote, transfers, usdCzkNow, view } from './core.js?v=6';
+import { buyersBefore, ethUsdAt, ethUsdNow, findCurve, ledger, parseNames, parseSetup, pickCopied, quote, transfers, usdCzkNow, view } from './core.js?v=8';
 
 const POLL_MS = 10_000;
 const $ = id => document.getElementById(id);
@@ -18,7 +18,14 @@ const store = {
     }
   },
 };
-let config = parseSetup(location.hash) ?? store.get('config', null);
+const saved = store.get('config', null);
+let config = withNames(parseSetup(location.hash)) ?? saved;
+let names = parseNames(config?.names ?? '');
+// A link without names keeps the ones this phone already has.
+function withNames(setup) {
+  return setup && !setup.names && saved?.names && saved.wallet === setup.wallet ? { ...setup, names: saved.names } : setup;
+}
+const before = store.get('before', {}); // who bought right before each of our buys
 const prefs = store.get('prefs', { sort: 'time', unit: 'eth' });
 if (prefs.sort !== 'pnl') prefs.sort = 'time';
 const hidden = new Set(store.get('hidden', []));
@@ -149,8 +156,41 @@ function saveHidden() {
   store.set('kept', [...kept]);
   render();
 }
+/** Fills in whom the buys of a token copied; runs when its card is opened. */
+async function showCopied(token, node) {
+  const line = node.querySelector('.who');
+  const row = rows.find(r => r.token === token);
+  if (!row) return;
+  if (!line.textContent) line.textContent = 'Kopie: hledám…';
+  try {
+    const found = new Map();
+    let unsure = 0;
+    for (const b of row.buys) {
+      const key = `${token}:${b.block}`;
+      before[key] ??= await buyersBefore(token, config.wallet, b.block);
+      const list = pickCopied(before[key], names);
+      if (list.length !== 1) unsure++;
+      // More than a few equally possible buyers say nothing.
+      if (list.length <= 4) for (const c of list) found.set(c.address, c);
+    }
+    store.set('before', before);
+    const links = [...found.values()].map(c => {
+      const a = document.createElement('a');
+      a.textContent = c.name || `${c.address.slice(0, 6)}…${c.address.slice(-4)}`;
+      a.href = `https://gmgn.ai/robinhood/address/${c.address}`;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      return a;
+    });
+    const label = !links.length ? 'Kopie: nejde jednoznačně určit' : unsure ? 'Kopie, jedna z možností: ' : 'Kopie: ';
+    line.replaceChildren(label, ...links.flatMap((a, i) => (i ? [', ', a] : [a])));
+  } catch {
+    line.textContent = 'Kopie: nepodařilo se načíst, zavři a otevři řádek';
+  }
+}
 function createCard(token) {
   const node = $('card').content.firstElementChild.cloneNode(true);
+  node.querySelector('details').addEventListener('toggle', e => e.target.open && showCopied(token, node));
   node.querySelector('.gmgn').href = `https://gmgn.ai/robinhood/token/${token}`;
   const copy = node.querySelector('.copy');
   copy.addEventListener('click', async () => {
@@ -191,6 +231,7 @@ function updateCard(node, row, v) {
       (row.buys.length > 1 ? ` · nákupů: ${row.buys.length}` : ''),
   );
   put(q('.ago'), ago(v.at));
+  put(q('.in'), 'za ' + money(v.cost));
   put(q('.age'), age(v.at));
   q('.warn').hidden = !v.wiped;
 }
@@ -220,35 +261,20 @@ function render() {
   const sum = f => held.reduce((s, v) => s + v[f], 0);
   // On the first load, or when a price source is down, some tokens are not priced; a sum without them would be falsely low.
   const partial = !complete || all.some(({ row, v }) => v.value == null && !hidden.has(row.token) && !(row.token in curves));
-  put($('total-value'), partial ? (complete ? 'počítám…' : '—') : money(sum('value')));
-  put($('total-pnl'), partial ? '' : held.length ? `${sign(sum('pnl'), money(sum('pnl')))} (${sign(sum('pnl'), cz((sum('pnl') / sum('cost')) * 100, 1) + ' %')})` : '—', tone(sum('pnl')));
-  renderBalance(partial ? null : sum('value'));
+  const wait = complete ? 'počítám…' : '—';
+  const worth = partial || balanceEth == null ? null : balanceEth + sum('value');
+  const pnl = partial || !held.length ? null : sum('pnl');
+  put($('total'), worth == null ? wait : money(worth));
+  put($('czk'), worth != null && prefs.unit === 'usd' && ethUsd && czk ? cz(worth * ethUsd * czk.rate, 0) + ' Kč' : '');
+  put($('total-value'), partial ? wait : money(sum('value')));
+  put($('balance'), balanceEth == null ? '—' : money(balanceEth));
+  put($('total-pnl'), pnl == null ? '—' : sign(pnl, money(pnl)), tone(pnl));
+  put($('total-pct'), pnl == null ? '' : sign(pnl, cz((pnl / sum('cost')) * 100, 1) + ' %'), tone(pnl));
+  put($('eth-price'), ethUsd ? 'ETH ' + usd(ethUsd) : '');
   $('empty').hidden = shown.length > 0 || !lastOk;
   const count = all.filter(folded).length;
   $('toggle-hidden').hidden = !count;
   put($('toggle-hidden'), showHidden ? 'Schovat skryté' : `Zobrazit skryté a bez ceny (${count})`);
-}
-/** "Volné X · Celkem Y (Z Kč) · ETH P" with the amounts in <b>; `held` is null until every token is priced. */
-function renderBalance(held) {
-  const parts = [];
-  if (balanceEth != null) {
-    parts.push(['Volné ', money(balanceEth)]);
-    if (held != null) {
-      const all = balanceEth + held;
-      parts.push(['Celkem ', money(all), ...(prefs.unit === 'usd' && ethUsd && czk ? [' (', cz(all * ethUsd * czk.rate, 0) + ' Kč', ')'] : [])]);
-    }
-  }
-  if (ethUsd) parts.push(['ETH ' + usd(ethUsd)]);
-  const text = parts.map(p => p.join('')).join(' · ').replaceAll(' ', '\u00a0').replaceAll('\u00a0·\u00a0', ' · ');
-  if ($('balance').textContent === text) return;
-  const nodes = parts.flatMap((part, i) => [
-    ...(i ? [' · '] : []),
-    ...part.map((piece, k) => {
-      const t = piece.replaceAll(' ', '\u00a0');
-      return k % 2 ? Object.assign(document.createElement('b'), { textContent: t }) : t;
-    }),
-  ]);
-  $('balance').replaceChildren(...nodes);
 }
 function renderStatus() {
   const seconds = Math.round((Date.now() - lastOk) / 1000);
@@ -285,13 +311,15 @@ function start() {
 }
 $('setup').addEventListener('submit', event => {
   event.preventDefault();
-  config = parseSetup($('link').value);
+  config = withNames(parseSetup($('link').value));
+  names = parseNames(config?.names ?? '');
   put($('setup-error'), config ? '' : 'Tohle není odkaz s nastavením.');
   // The setup stays in the address too, so a home-screen icon carries it along.
-  if (config) window.history.replaceState(null, '', `#${config.wallet}/${config.key}`);
+  if (config) window.history.replaceState(null, '', `#${config.wallet}/${config.key}${config.names ? '/' + config.names : ''}`);
   start();
 });
 document.addEventListener('visibilitychange', () => (document.hidden ? clearTimeout(timer) : poll()));
+addEventListener('hashchange', () => location.reload());
 setInterval(renderStatus, 1000);
 addEventListener('offline', renderStatus);
 addEventListener('online', poll);
