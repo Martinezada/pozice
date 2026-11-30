@@ -1,4 +1,4 @@
-:root { --bg:#101312; --card:#191e1c; --line:#2a312e; --text:#eef2f0; --muted:#93a09a; --up:#3ddc84; --down:#ff6b5e; color-scheme:dark; }
+:root { --bg:#101312; --card:#191e1c; --line:#2a312e; --text:#eef2f0; --muted:#93a09a; --up:#3ddc84; --down:#ff6b5e; --gold:#f5c451; color-scheme:dark; }
 * { box-sizing:border-box; margin:0; }
 [hidden] { display:none !important; }
 html { -webkit-text-size-adjust:100%; }
@@ -11,7 +11,11 @@ header { position:sticky; top:0; z-index:1; background:var(--bg); padding:8px 0;
 .total { display:flex; align-items:baseline; gap:4px 8px; flex-wrap:wrap; }
 .total strong { font-size:16px; } #total-pnl { margin-left:auto; }
 .sub,.tools,.meta { display:flex; justify-content:space-between; gap:8px; }
-.sub { font-size:12px; } .meta { font-size:13px; } .tools { margin-top:6px; }
+.sub { font-size:12px; align-items:center; }
+#balance b { color:var(--gold); font-weight:600; }
+#status { flex:none; width:9px; height:9px; border-radius:50%; background:var(--muted); overflow:hidden; text-indent:20px; white-space:nowrap; }
+#status.up { background:var(--up); } #status.down { background:var(--down); }
+ .meta { font-size:13px; } .tools { margin-top:6px; }
 .seg { display:flex; background:var(--card); border-radius:9px; padding:2px; }
 .seg button { border:0; background:none; padding:8px 10px; border-radius:7px; font-size:13px; color:var(--muted); white-space:nowrap; }
 .seg button[aria-pressed=true] { background:var(--line); color:var(--text); font-weight:600; }

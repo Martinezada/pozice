@@ -12,7 +12,7 @@
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <!-- Raise v in all three places (style, app, core in app.js) with every change, or phones mix old and new files. -->
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 <title>Pozice</title>
 </head>
 <body>
@@ -26,7 +26,7 @@
 <main id="app" hidden>
   <header>
     <div class="total"><span class="muted">Drženo</span><strong id="total-value">—</strong><strong id="total-pnl"></strong></div>
-    <div class="sub"><span id="balance" class="muted"></span><span id="status" class="muted" role="status"></span></div>
+    <div class="sub"><span id="balance" class="muted"></span><span id="status" role="status"></span></div>
     <div class="tools">
       <div class="seg" id="sort" role="group" aria-label="Řazení"><button data-v="time">Nové</button><button data-v="pnl">Zisk %</button></div>
       <div class="seg" id="unit" role="group" aria-label="Měna zisku"><button data-v="eth">ETH</button><button data-v="usd">USD</button></div>
@@ -52,6 +52,6 @@
     <p class="warn" hidden>Na walletce je méně tokenů, než jsi koupil. Token mohl zůstatek smazat.</p>
   </article>
 </template>
-<script src="app.js?v=5" type="module"></script>
+<script src="app.js?v=6" type="module"></script>
 </body>
 </html>

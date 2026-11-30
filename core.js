@@ -22,13 +22,14 @@ async function getJson(url, options = {}) {
 const post = (url, body) =>
   getJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-/** Batched RPC calls; a failed call is null. */
-export async function rpc(calls) {
+/** Batched RPC calls; a failed call is null. `strict`: only a revert is null, any other failure throws. */
+export async function rpc(calls, strict = false) {
   const out = [];
   for (let i = 0; i < calls.length; i += 25) {
     const part = calls.slice(i, i + 25);
     const answers = await post(PUBLIC_RPC, part.map(([method, params], id) => ({ jsonrpc: '2.0', id, method, params })));
     if (!Array.isArray(answers)) throw new Error('RPC');
+    if (strict && (answers.length < part.length || answers.some(a => a.error && a.error.code !== 3 && !/revert/i.test(a.error.message ?? '')))) throw new Error('RPC');
     const byId = new Map(answers.map(a => [a.id, a.result ?? null]));
     part.forEach((_, id) => out.push(byId.get(id) ?? null));
   }
@@ -127,7 +128,8 @@ export async function quote(config, positions, curves) {
     calls.push(call(p.token, '0x70a08231' + pad(config.wallet)), call(p.token, '0x18160ddd'));
     calls.push(call(p.token, '0x70a08231' + pad(curve ?? p.token)));
   }
-  const answers = await rpc(calls);
+  const answers = await rpc(calls, true);
+  let complete = true;
   const rows = positions.map((p, i) => {
     const [balance, supply, left] = answers.slice(1 + i * 3, 4 + i * 3).map(big);
     const info = curves[p.token];
@@ -147,11 +149,11 @@ export async function quote(config, positions, curves) {
       const list = await getJson('https://api.dexscreener.com/tokens/v1/robinhood/' + pool.slice(i, i + 30).join(','));
       for (const [token, price] of bestPools(list)) pairs.set(token, price);
     } catch {
-      /* those tokens show no price this time */
+      complete = false; // those tokens show no price this time
     }
   }
   for (const row of rows) row.priceEth ??= pairs.get(row.token) ?? null;
-  return { balanceEth: units(big(answers[0]), 18), rows };
+  return { balanceEth: units(big(answers[0]), 18), rows, complete };
 }
 /** Price in ETH from each token's deepest ETH pool. */
 export function bestPools(list) {

@@ -1,4 +1,4 @@
-import { ethUsdAt, ethUsdNow, findCurve, ledger, parseSetup, quote, transfers, usdCzkNow, view } from './core.js?v=5';
+import { ethUsdAt, ethUsdNow, findCurve, ledger, parseSetup, quote, transfers, usdCzkNow, view } from './core.js?v=6';
 
 const POLL_MS = 10_000;
 const $ = id => document.getElementById(id);
@@ -29,6 +29,7 @@ const history = { incoming: new Map(), outgoing: new Map(), paid: new Map(), blo
 const cards = new Map();
 let rows = [];
 let balanceEth = null;
+let complete = true; // every price source answered in the last poll
 let ethUsd = null;
 let czk = store.get('czk', null); // { rate, at }: CZK for 1 USD, renewed hourly
 let lastOk = 0;
@@ -41,7 +42,6 @@ const cz = (n, d) => n.toLocaleString('cs-CZ', { minimumFractionDigits: d, maxim
 const eth = n => cz(n, Math.abs(n) >= 1 ? 3 : 4) + ' ETH';
 const usd = n => (n < 0 ? '−' : '') + '$' + cz(Math.abs(n), Math.abs(n) >= 100 ? 0 : 2);
 const money = n => (prefs.unit === 'usd' && ethUsd ? usd(n * ethUsd) : eth(n));
-const total = n => money(n) + (prefs.unit === 'usd' && ethUsd && czk ? ` (${cz(n * ethUsd * czk.rate, 0)} Kč)` : '');
 const sign = (n, text) => (n > 0 ? '+' : '') + text.replace('-', '−');
 const tone = n => (!n ? '' : n > 0 ? 'up' : 'down');
 function mc(n) {
@@ -120,14 +120,15 @@ async function poll() {
   loadCzk();
   try {
     const positions = await loadHistory();
-    const price = ethUsdNow().catch(() => ethUsd);
+    let priceOk = true;
+    const price = ethUsdNow().catch(() => ((priceOk = false), ethUsd));
     const missing = positions.some(p => !(p.token in curves) || p.buys.some(b => !rates[b.at]));
     const show = async () => {
       const result = await quote(config, positions, curves);
-      ({ rows, balanceEth } = result);
+      ({ rows, balanceEth, complete } = result);
       ethUsd = await price;
       lastOk = Date.now();
-      failure = '';
+      failure = complete && priceOk ? '' : 'Některé ceny se nepodařilo načíst. Zkouším to znovu.';
       render();
     };
     await show();
@@ -217,22 +218,44 @@ function render() {
     });
   const held = all.filter(x => !folded(x)).map(x => x.v).filter(v => v.value != null);
   const sum = f => held.reduce((s, v) => s + v[f], 0);
-  // On the first load some tokens are not priced yet; a sum without them would be falsely low.
-  const partial = all.some(({ row, v }) => v.value == null && !hidden.has(row.token) && !(row.token in curves));
-  put($('total-value'), partial ? 'počítám…' : money(sum('value')));
+  // On the first load, or when a price source is down, some tokens are not priced; a sum without them would be falsely low.
+  const partial = !complete || all.some(({ row, v }) => v.value == null && !hidden.has(row.token) && !(row.token in curves));
+  put($('total-value'), partial ? (complete ? 'počítám…' : '—') : money(sum('value')));
   put($('total-pnl'), partial ? '' : held.length ? `${sign(sum('pnl'), money(sum('pnl')))} (${sign(sum('pnl'), cz((sum('pnl') / sum('cost')) * 100, 1) + ' %')})` : '—', tone(sum('pnl')));
-  const parts = balanceEth == null ? [] : [`Volné ${money(balanceEth)}`, ...(partial ? [] : [`Celkem ${total(balanceEth + sum('value'))}`])];
-  if (ethUsd) parts.push('ETH ' + usd(ethUsd));
-  put($('balance'), parts.map(s => s.replaceAll(' ', '\u00a0')).join(' · '));
+  renderBalance(partial ? null : sum('value'));
   $('empty').hidden = shown.length > 0 || !lastOk;
   const count = all.filter(folded).length;
   $('toggle-hidden').hidden = !count;
   put($('toggle-hidden'), showHidden ? 'Schovat skryté' : `Zobrazit skryté a bez ceny (${count})`);
 }
+/** "Volné X · Celkem Y (Z Kč) · ETH P" with the amounts in <b>; `held` is null until every token is priced. */
+function renderBalance(held) {
+  const parts = [];
+  if (balanceEth != null) {
+    parts.push(['Volné ', money(balanceEth)]);
+    if (held != null) {
+      const all = balanceEth + held;
+      parts.push(['Celkem ', money(all), ...(prefs.unit === 'usd' && ethUsd && czk ? [' (', cz(all * ethUsd * czk.rate, 0) + ' Kč', ')'] : [])]);
+    }
+  }
+  if (ethUsd) parts.push(['ETH ' + usd(ethUsd)]);
+  const text = parts.map(p => p.join('')).join(' · ').replaceAll(' ', '\u00a0').replaceAll('\u00a0·\u00a0', ' · ');
+  if ($('balance').textContent === text) return;
+  const nodes = parts.flatMap((part, i) => [
+    ...(i ? [' · '] : []),
+    ...part.map((piece, k) => {
+      const t = piece.replaceAll(' ', '\u00a0');
+      return k % 2 ? Object.assign(document.createElement('b'), { textContent: t }) : t;
+    }),
+  ]);
+  $('balance').replaceChildren(...nodes);
+}
 function renderStatus() {
   const seconds = Math.round((Date.now() - lastOk) / 1000);
   const stale = lastOk > 0 && seconds >= 25;
-  put($('status'), !lastOk ? 'načítám…' : stale ? `data stará ${seconds} s` : 'živě', stale ? 'down' : '');
+  const off = stale || !!failure || !navigator.onLine;
+  put($('status'), off ? 'offline' : lastOk ? 'živě' : 'načítám', off ? 'down' : lastOk ? 'up' : '');
+  $('status').title = $('status').textContent;
   $('error').hidden = !failure;
   put($('error'), failure);
 }
@@ -270,4 +293,6 @@ $('setup').addEventListener('submit', event => {
 });
 document.addEventListener('visibilitychange', () => (document.hidden ? clearTimeout(timer) : poll()));
 setInterval(renderStatus, 1000);
+addEventListener('offline', renderStatus);
+addEventListener('online', poll);
 start();
