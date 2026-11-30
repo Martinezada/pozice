@@ -1,4 +1,4 @@
-import { ethUsdAt, ethUsdNow, findCurve, ledger, parseSetup, quote, transfers, view } from './core.js';
+import { ethUsdAt, ethUsdNow, findCurve, ledger, parseSetup, quote, transfers, view } from './core.js?v=4';
 
 const POLL_MS = 10_000;
 const $ = id => document.getElementById(id);
@@ -203,9 +203,13 @@ function render() {
     });
   const held = all.filter(x => !folded(x)).map(x => x.v).filter(v => v.value != null);
   const sum = f => held.reduce((s, v) => s + v[f], 0);
-  put($('total-value'), money(sum('value')));
-  put($('total-pnl'), held.length ? `${sign(sum('pnl'), money(sum('pnl')))} (${sign(sum('pnl'), cz((sum('pnl') / sum('cost')) * 100, 1) + ' %')})` : '—', tone(sum('pnl')));
-  put($('balance'), balanceEth == null ? '' : `Volné ${money(balanceEth)}${ethUsd ? ' · ETH ' + usd(ethUsd) : ''}`);
+  // On the first load some tokens are not priced yet; a sum without them would be falsely low.
+  const partial = all.some(({ row, v }) => v.value == null && !hidden.has(row.token) && !(row.token in curves));
+  put($('total-value'), partial ? 'počítám…' : money(sum('value')));
+  put($('total-pnl'), partial ? '' : held.length ? `${sign(sum('pnl'), money(sum('pnl')))} (${sign(sum('pnl'), cz((sum('pnl') / sum('cost')) * 100, 1) + ' %')})` : '—', tone(sum('pnl')));
+  const parts = balanceEth == null ? [] : [`Volné ${money(balanceEth)}`, ...(partial ? [] : [`Celkem ${money(balanceEth + sum('value'))}`])];
+  if (ethUsd) parts.push('ETH ' + usd(ethUsd));
+  put($('balance'), parts.map(s => s.replaceAll(' ', '\u00a0')).join(' · '));
   $('empty').hidden = shown.length > 0 || !lastOk;
   const count = all.filter(folded).length;
   $('toggle-hidden').hidden = !count;

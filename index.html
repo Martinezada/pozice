@@ -11,7 +11,8 @@
 <meta name="apple-mobile-web-app-title" content="Pozice">
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
-<link rel="stylesheet" href="style.css">
+<!-- Raise v in all three places (style, app, core in app.js) with every change, or phones mix old and new files. -->
+<link rel="stylesheet" href="style.css?v=4">
 <title>Pozice</title>
 </head>
 <body>
@@ -51,6 +52,6 @@
     <p class="warn" hidden>Na walletce je méně tokenů, než jsi koupil. Token mohl zůstatek smazat.</p>
   </article>
 </template>
-<script src="app.js" type="module"></script>
+<script src="app.js?v=4" type="module"></script>
 </body>
 </html>
