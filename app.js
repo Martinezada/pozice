@@ -21,6 +21,7 @@ const store = {
 let config = parseSetup(location.hash) ?? store.get('config', null);
 const prefs = store.get('prefs', { sort: 'time', unit: 'eth' });
 const hidden = new Set(store.get('hidden', []));
+const kept = new Set(store.get('kept', [])); // put back by hand although nobody prices it
 const rates = store.get('rates', {}); // ETH price at each buy
 const curves = store.get('curves', {}); // launch of each token; neither ever changes
 const history = { incoming: new Map(), outgoing: new Map(), paid: new Map(), block: 0 };
@@ -128,6 +129,11 @@ async function poll() {
   if (!document.hidden) timer = setTimeout(poll, POLL_MS);
 }
 
+function saveHidden() {
+  store.set('hidden', [...hidden]);
+  store.set('kept', [...kept]);
+  render();
+}
 function createCard(token) {
   const node = $('card').content.firstElementChild.cloneNode(true);
   node.querySelector('.gmgn').href = `https://gmgn.ai/robinhood/token/${token}`;
@@ -142,9 +148,16 @@ function createCard(token) {
     setTimeout(() => put(copy, 'Kopírovat adresu'), 2500);
   });
   node.querySelector('.hide').addEventListener('click', () => {
-    if (!hidden.delete(token)) hidden.add(token);
-    store.set('hidden', [...hidden]);
-    render();
+    hidden.add(token);
+    kept.delete(token);
+    node.querySelector('details').open = false;
+    saveHidden();
+  });
+  node.querySelector('.restore').addEventListener('click', () => {
+    hidden.delete(token);
+    kept.add(token);
+    node.querySelector('details').open = false;
+    saveHidden();
   });
   return node;
 }
@@ -165,31 +178,34 @@ function updateCard(node, row, v) {
   put(q('.ago'), ago(v.at));
   put(q('.age'), age(v.at));
   q('.warn').hidden = !v.wiped;
-  put(q('.hide'), hidden.has(row.token) ? 'Vrátit' : 'Skrýt');
 }
 function render() {
   const all = rows.map(row => ({ row, v: view(row, rates, ethUsd) }));
   const key = ({ v }) => (prefs.sort === 'pnl' ? v.pct : prefs.sort === 'value' ? v.value : v.at) ?? -Infinity;
   // Old tokens nobody prices any more are folded away; a fresh one stays in sight even without a price.
-  const folded = ({ row, v }) => hidden.has(row.token) || (v.value == null && Date.now() - v.at > 3 * 86400000);
-  const shown = all.filter(x => showHidden || !folded(x)).sort((a, b) => key(b) - key(a) || 0);
-  const wanted = new Set(shown.map(x => x.row.token));
+  const folded = ({ row, v }) => hidden.has(row.token) || (!kept.has(row.token) && v.value == null && Date.now() - v.at > 3 * 86400000);
+  all.sort((a, b) => key(b) - key(a) || 0);
+  const shown = all.filter(x => !folded(x));
+  // The ones hidden by hand come first, then the ones nobody prices.
+  const away = showHidden ? all.filter(folded).sort((a, b) => hidden.has(b.row.token) - hidden.has(a.row.token)) : [];
+  const wanted = new Set([...shown, ...away].map(x => x.row.token));
   for (const [token, node] of cards)
     if (!wanted.has(token)) {
       node.remove();
       cards.delete(token);
     }
-  shown.forEach(({ row, v }, i) => {
-    if (!cards.has(row.token)) cards.set(row.token, createCard(row.token));
-    const node = cards.get(row.token);
-    updateCard(node, row, v);
-    if ($('list').children[i] !== node) $('list').insertBefore(node, $('list').children[i] ?? null);
-  });
+  for (const [list, items] of [[$('list'), shown], [$('folded'), away]])
+    items.forEach(({ row, v }, i) => {
+      if (!cards.has(row.token)) cards.set(row.token, createCard(row.token));
+      const node = cards.get(row.token);
+      updateCard(node, row, v);
+      if (list.children[i] !== node) list.insertBefore(node, list.children[i] ?? null);
+    });
   const held = all.filter(x => !folded(x)).map(x => x.v).filter(v => v.value != null);
   const sum = f => held.reduce((s, v) => s + v[f], 0);
   put($('total-value'), money(sum('value')));
   put($('total-pnl'), held.length ? `${sign(sum('pnl'), money(sum('pnl')))} (${sign(sum('pnl'), cz((sum('pnl') / sum('cost')) * 100, 1) + ' %')})` : '—', tone(sum('pnl')));
-  put($('balance'), balanceEth == null ? '' : `Volné ${eth(balanceEth)}${ethUsd ? ' · ETH ' + usd(ethUsd) : ''}`);
+  put($('balance'), balanceEth == null ? '' : `Volné ${money(balanceEth)}${ethUsd ? ' · ETH ' + usd(ethUsd) : ''}`);
   $('empty').hidden = shown.length > 0 || !lastOk;
   const count = all.filter(folded).length;
   $('toggle-hidden').hidden = !count;

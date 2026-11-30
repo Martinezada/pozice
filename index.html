@@ -35,6 +35,7 @@
   <section id="list"></section>
   <p id="empty" class="muted" hidden>Nic nedržíš.</p>
   <button id="toggle-hidden" hidden></button>
+  <section id="folded"></section>
 </main>
 <template id="card">
   <article>
@@ -46,6 +47,7 @@
     <div class="meta"><span class="cost"></span><span class="age"></span></div>
     <div class="links"><button type="button" class="copy">Kopírovat adresu</button><button type="button" class="hide">Skrýt</button><a class="gmgn" target="_blank" rel="noopener noreferrer">GMGN</a></div>
     </details>
+    <button type="button" class="restore">Vrátit</button>
     <p class="warn" hidden>Na walletce je méně tokenů, než jsi koupil. Token mohl zůstatek smazat.</p>
   </article>
 </template>
