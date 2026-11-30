@@ -23,6 +23,21 @@ export function parseNames(text) {
     return new Map();
   }
 }
+/** The list of names published next to the page: AES-256-GCM, key derived from the Alchemy key, so only
+ * a phone that has the setup can read it. Lines of `<address> <name>`; the name may be empty. */
+export async function openNames(file, secret) {
+  const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+  const utf8 = text => new TextEncoder().encode(text);
+  const base = await crypto.subtle.importKey('raw', utf8(secret), 'HKDF', false, ['deriveKey']);
+  const params = { name: 'HKDF', hash: 'SHA-256', salt: utf8('pozice'), info: utf8('names-v1') };
+  const key = await crypto.subtle.deriveKey(params, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(file.iv) }, key, bytes(file.data));
+  const lines = new TextDecoder().decode(plain).split('\n');
+  return Object.fromEntries(lines.filter(l => /^0x[0-9a-f]{40}( |$)/.test(l)).map(l => [l.slice(0, 42), l.slice(43).trim()]));
+}
+export async function fetchNames(secret, slot) {
+  return openNames(await getJson(`names.json?t=${slot}`, { cache: 'no-store' }), secret);
+}
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 /** Who received the token 1-4 blocks before the copy landed: the copied wallet is among them.
  * The sender of the transaction is no use, a relayer sends it for some wallets.

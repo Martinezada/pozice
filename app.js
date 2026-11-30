@@ -1,4 +1,4 @@
-import { buyersBefore, ethUsdAt, ethUsdNow, findCurve, ledger, parseNames, parseSetup, pickCopied, quote, transfers, usdCzkNow, view } from './core.js?v=9';
+import { buyersBefore, ethUsdAt, ethUsdNow, fetchNames, findCurve, ledger, parseNames, parseSetup, pickCopied, quote, transfers, usdCzkNow, view } from './core.js?v=10';
 
 const POLL_MS = 10_000;
 const $ = id => document.getElementById(id);
@@ -26,6 +26,8 @@ function withNames(setup) {
   return setup && !setup.names && saved?.names && saved.wallet === setup.wallet ? { ...setup, names: saved.names } : setup;
 }
 const labels = store.get('labels', {}); // address -> { name, sure }, named by hand on this phone
+let remote = store.get('remote', {}); // names from TradeWiz, published encrypted by the Mac
+let remoteAt = 0;
 const before = store.get('before', {}); // who bought right before each of our buys
 const prefs = store.get('prefs', { sort: 'time', unit: 'eth' });
 if (prefs.sort !== 'pnl') prefs.sort = 'time';
@@ -111,6 +113,19 @@ async function loadFacts(positions) {
   store.set('curves', curves);
   store.set('rates', rates);
 }
+async function loadNames() {
+  if (Date.now() - remoteAt < 300000) return;
+  remoteAt = Date.now();
+  try {
+    const list = await fetchNames(config.key, Math.floor(remoteAt / 300000));
+    if (JSON.stringify(list) === JSON.stringify(remote)) return;
+    remote = list;
+    store.set('remote', remote);
+    for (const [token, node] of cards) if (node.querySelector('details').open) showCopied(token, node);
+  } catch {
+    /* the last known names stay */
+  }
+}
 async function loadCzk() {
   if (czk && Date.now() - czk.at < 3600000) return;
   try {
@@ -126,6 +141,7 @@ async function poll() {
   busy = true;
   clearTimeout(timer);
   loadCzk();
+  loadNames();
   try {
     const positions = await loadHistory();
     let priceOk = true;
@@ -157,9 +173,9 @@ function saveHidden() {
   store.set('kept', [...kept]);
   render();
 }
-const nameOf = a => labels[a]?.name || names.get(a.slice(2, 12)) || '';
+const nameOf = a => labels[a]?.name || remote[a] || names.get(a.slice(2, 12)) || '';
 // A label of mine proves nothing by itself: it counts once the wallet was the only possible one.
-const isKnown = a => names.has(a.slice(2, 12)) || !!labels[a]?.sure;
+const isKnown = a => a in remote || names.has(a.slice(2, 12)) || !!labels[a]?.sure;
 /** Fills in whom the buys of a token copied; runs when its card is opened. */
 async function showCopied(token, node) {
   const line = node.querySelector('.who');

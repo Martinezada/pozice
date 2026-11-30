@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bestPools, curvePrice, ledger, parseNames, parseSetup, pickCopied, recipients, view } from '../core.js';
+import { bestPools, curvePrice, ledger, openNames, parseNames, parseSetup, pickCopied, recipients, view } from '../core.js';
 
 const A = '0x' + 'a'.repeat(40);
 const move = (hash, block, qty, token = A) => ({
@@ -62,4 +62,20 @@ test('the copied wallet is the one that received the token just before', () => {
   const two = recipients([log(99, curve, other), log(98, curve, '5')], a(me), 100);
   assert.deepEqual([pickCopied(two, () => false).addresses.length, pickCopied(two, () => false).sole], [2, false]);
   assert.deepEqual(pickCopied(two, x => x === a('5')), { addresses: [a('5')], sole: false, others: true });
+});
+
+test('the published names open only with the right key', async () => {
+  const { subtle } = globalThis.crypto;
+  const utf8 = s => new TextEncoder().encode(s);
+  const seal = async (text, secret) => {
+    const base = await subtle.importKey('raw', utf8(secret), 'HKDF', false, ['deriveKey']);
+    const key = await subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: utf8('pozice'), info: utf8('names-v1') }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const data = await subtle.encrypt({ name: 'AES-GCM', iv }, key, utf8(text));
+    return { v: 1, iv: Buffer.from(iv).toString('base64'), data: Buffer.from(data).toString('base64') };
+  };
+  const file = await seal(`${A} Jméno ž\n0x${'b'.repeat(40)}\nbad\n\n\n`, 'secret-one');
+  assert.deepEqual(await openNames(file, 'secret-one'), { [A]: 'Jméno ž', ['0x' + 'b'.repeat(40)]: '' });
+  await assert.rejects(openNames(file, 'secret-two'));
+  await assert.rejects(openNames({ ...file, data: 'AAAA' + file.data.slice(4) }, 'secret-one'));
 });
