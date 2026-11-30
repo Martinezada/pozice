@@ -171,6 +171,11 @@ export async function ethUsdNow() {
   if (!(price > 0)) throw new Error('Coinbase');
   return price;
 }
+export async function usdCzkNow() {
+  const rate = Number((await getJson('https://api.coinbase.com/v2/exchange-rates?currency=USD')).data.rates.CZK);
+  if (!(rate > 0)) throw new Error('Coinbase');
+  return rate;
+}
 /** ETH price in the minute of a buy. */
 export async function ethUsdAt(ms) {
   const t = Math.floor(ms / 1000);

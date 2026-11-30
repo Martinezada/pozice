@@ -1,4 +1,4 @@
-import { ethUsdAt, ethUsdNow, findCurve, ledger, parseSetup, quote, transfers, view } from './core.js?v=4';
+import { ethUsdAt, ethUsdNow, findCurve, ledger, parseSetup, quote, transfers, usdCzkNow, view } from './core.js?v=5';
 
 const POLL_MS = 10_000;
 const $ = id => document.getElementById(id);
@@ -20,6 +20,7 @@ const store = {
 };
 let config = parseSetup(location.hash) ?? store.get('config', null);
 const prefs = store.get('prefs', { sort: 'time', unit: 'eth' });
+if (prefs.sort !== 'pnl') prefs.sort = 'time';
 const hidden = new Set(store.get('hidden', []));
 const kept = new Set(store.get('kept', [])); // put back by hand although nobody prices it
 const rates = store.get('rates', {}); // ETH price at each buy
@@ -29,6 +30,7 @@ const cards = new Map();
 let rows = [];
 let balanceEth = null;
 let ethUsd = null;
+let czk = store.get('czk', null); // { rate, at }: CZK for 1 USD, renewed hourly
 let lastOk = 0;
 let failure = '';
 let showHidden = false;
@@ -39,6 +41,7 @@ const cz = (n, d) => n.toLocaleString('cs-CZ', { minimumFractionDigits: d, maxim
 const eth = n => cz(n, Math.abs(n) >= 1 ? 3 : 4) + ' ETH';
 const usd = n => (n < 0 ? '−' : '') + '$' + cz(Math.abs(n), Math.abs(n) >= 100 ? 0 : 2);
 const money = n => (prefs.unit === 'usd' && ethUsd ? usd(n * ethUsd) : eth(n));
+const total = n => money(n) + (prefs.unit === 'usd' && ethUsd && czk ? ` (${cz(n * ethUsd * czk.rate, 0)} Kč)` : '');
 const sign = (n, text) => (n > 0 ? '+' : '') + text.replace('-', '−');
 const tone = n => (!n ? '' : n > 0 ? 'up' : 'down');
 function mc(n) {
@@ -100,10 +103,21 @@ async function loadFacts(positions) {
   store.set('curves', curves);
   store.set('rates', rates);
 }
+async function loadCzk() {
+  if (czk && Date.now() - czk.at < 3600000) return;
+  try {
+    czk = { rate: await usdCzkNow(), at: Date.now() };
+    store.set('czk', czk);
+    render();
+  } catch {
+    /* the last known rate stays; next poll tries again */
+  }
+}
 async function poll() {
   if (busy || !config) return;
   busy = true;
   clearTimeout(timer);
+  loadCzk();
   try {
     const positions = await loadHistory();
     const price = ethUsdNow().catch(() => ethUsd);
@@ -181,7 +195,7 @@ function updateCard(node, row, v) {
 }
 function render() {
   const all = rows.map(row => ({ row, v: view(row, rates, ethUsd) }));
-  const key = ({ v }) => (prefs.sort === 'pnl' ? v.pct : prefs.sort === 'value' ? v.value : v.at) ?? -Infinity;
+  const key = ({ v }) => (prefs.sort === 'pnl' ? v.pct : v.at) ?? -Infinity;
   // Old tokens nobody prices any more are folded away; a fresh one stays in sight even without a price.
   const folded = ({ row, v }) => hidden.has(row.token) || (!kept.has(row.token) && v.value == null && Date.now() - v.at > 3 * 86400000);
   all.sort((a, b) => key(b) - key(a) || 0);
@@ -207,7 +221,7 @@ function render() {
   const partial = all.some(({ row, v }) => v.value == null && !hidden.has(row.token) && !(row.token in curves));
   put($('total-value'), partial ? 'počítám…' : money(sum('value')));
   put($('total-pnl'), partial ? '' : held.length ? `${sign(sum('pnl'), money(sum('pnl')))} (${sign(sum('pnl'), cz((sum('pnl') / sum('cost')) * 100, 1) + ' %')})` : '—', tone(sum('pnl')));
-  const parts = balanceEth == null ? [] : [`Volné ${money(balanceEth)}`, ...(partial ? [] : [`Celkem ${money(balanceEth + sum('value'))}`])];
+  const parts = balanceEth == null ? [] : [`Volné ${money(balanceEth)}`, ...(partial ? [] : [`Celkem ${total(balanceEth + sum('value'))}`])];
   if (ethUsd) parts.push('ETH ' + usd(ethUsd));
   put($('balance'), parts.map(s => s.replaceAll(' ', '\u00a0')).join(' · '));
   $('empty').hidden = shown.length > 0 || !lastOk;

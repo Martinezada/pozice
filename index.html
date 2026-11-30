@@ -2,7 +2,7 @@
 <html lang="cs">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; connect-src https://rpc.mainnet.chain.robinhood.com https://robinhood-mainnet.g.alchemy.com https://api.dexscreener.com https://api.exchange.coinbase.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; connect-src https://rpc.mainnet.chain.robinhood.com https://robinhood-mainnet.g.alchemy.com https://api.dexscreener.com https://api.exchange.coinbase.com https://api.coinbase.com">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
@@ -12,7 +12,7 @@
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <!-- Raise v in all three places (style, app, core in app.js) with every change, or phones mix old and new files. -->
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 <title>Pozice</title>
 </head>
 <body>
@@ -28,7 +28,7 @@
     <div class="total"><span class="muted">Drženo</span><strong id="total-value">—</strong><strong id="total-pnl"></strong></div>
     <div class="sub"><span id="balance" class="muted"></span><span id="status" class="muted" role="status"></span></div>
     <div class="tools">
-      <div class="seg" id="sort" role="group" aria-label="Řazení"><button data-v="time">Nové</button><button data-v="pnl">Zisk %</button><button data-v="value">Hodnota</button></div>
+      <div class="seg" id="sort" role="group" aria-label="Řazení"><button data-v="time">Nové</button><button data-v="pnl">Zisk %</button></div>
       <div class="seg" id="unit" role="group" aria-label="Měna zisku"><button data-v="eth">ETH</button><button data-v="usd">USD</button></div>
     </div>
   </header>
@@ -52,6 +52,6 @@
     <p class="warn" hidden>Na walletce je méně tokenů, než jsi koupil. Token mohl zůstatek smazat.</p>
   </article>
 </template>
-<script src="app.js?v=4" type="module"></script>
+<script src="app.js?v=5" type="module"></script>
 </body>
 </html>
