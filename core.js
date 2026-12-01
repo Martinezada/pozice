@@ -5,6 +5,7 @@ const FACTORY = '0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e';
 const LAUNCH = '0x8d4aad4953d0ca700d468f3753aa14432d1b35b43ec6409f051fb6aa43a89607';
 const SPAN = 9_900_000; // the RPC allows 10M blocks for an address-filtered query
 const ZERO = '0'.repeat(40);
+const USDG = '5fc5360d0400a0fd4f2af552add042d716f1d168'; // dollar stablecoin, 6 decimals
 const pad = address => address.slice(2).padStart(64, '0');
 const toHex = n => '0x' + n.toString(16);
 
@@ -23,20 +24,43 @@ export function parseNames(text) {
     return new Map();
   }
 }
-/** The list of names published next to the page: AES-256-GCM, key derived from the Alchemy key, so only
- * a phone that has the setup can read it. Lines of `<address> <name>`; the name may be empty. */
-export async function openNames(file, secret) {
+/** The feed the server publishes about the copies: whom each buy copied, what was sold, the fixed ETH price
+ * and supply of each buy, and the names of the wallets. AES-256-GCM, key derived from the Alchemy key,
+ * so only a phone that has the setup can read it, and nobody else can write it. */
+export async function openFeed(file, secret) {
   const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
   const utf8 = text => new TextEncoder().encode(text);
   const base = await crypto.subtle.importKey('raw', utf8(secret), 'HKDF', false, ['deriveKey']);
-  const params = { name: 'HKDF', hash: 'SHA-256', salt: utf8('pozice'), info: utf8('names-v1') };
+  const params = { name: 'HKDF', hash: 'SHA-256', salt: utf8('pozice'), info: utf8('feed-v1') };
   const key = await crypto.subtle.deriveKey(params, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
   const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(file.iv) }, key, bytes(file.data));
-  const lines = new TextDecoder().decode(plain).split('\n');
-  return Object.fromEntries(lines.filter(l => /^0x[0-9a-f]{40}( |$)/.test(l)).map(l => [l.slice(0, 42), l.slice(43).trim()]));
+  const feed = JSON.parse(new TextDecoder().decode(plain));
+  if (feed?.v !== 1 || !(feed.at > 0) || typeof feed.names !== 'object' || typeof feed.tokens !== 'object') throw new Error('feed');
+  return feed;
 }
-export async function fetchNames(secret, slot) {
-  return openNames(await getJson(`names.json?t=${slot}`, { cache: 'no-store' }), secret);
+const FEED = 'Martinezada/pozice-data';
+/** The API answers with the newest version; its hourly limit is shared by everyone behind the same
+ * mobile address, so the CDN (up to 5 minutes old) stands in for it. */
+export async function fetchFeed(secret, at = Date.now()) {
+  let file;
+  try {
+    file = await getJson(`https://api.github.com/repos/${FEED}/contents/feed.json`, { headers: { Accept: 'application/vnd.github.raw+json' }, cache: 'no-store' });
+  } catch {
+    file = await getJson(`https://raw.githubusercontent.com/${FEED}/main/feed.json?t=${Math.floor(at / 60_000)}`, { cache: 'no-store' });
+  }
+  return openFeed(file, secret);
+}
+/** What the feed knows about a position: `copied` is null unless it knows every one of its buys. */
+export function fromFeed(feed, row) {
+  const known = feed?.tokens?.[row.token];
+  const buys = row.buys.map(b => known?.buys?.[b.hash]);
+  const sells = (known?.sells ?? []).filter(([at]) => at >= row.buys[0].at - 60_000);
+  return {
+    copied: buys.length && buys.every(Boolean) ? [...new Set(buys.map(b => b[0]).filter(Boolean))] : null,
+    sold: sells.reduce((sum, [, eth]) => sum + eth, 0),
+    supply: Number(known?.supply) > 0 ? Number(known.supply) / 10 ** row.decimals : null,
+    rates: buys.map(b => (b?.[1] > 0 ? b[1] : null)),
+  };
 }
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 /** Who received the token 1-4 blocks before the copy landed: the copied wallet is among them.
@@ -74,12 +98,22 @@ async function getJson(url, options = {}) {
 const post = (url, body) =>
   getJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-/** Batched RPC calls; a failed call is null. `strict`: only a revert is null, any other failure throws. */
-export async function rpc(calls, strict = false) {
+/** Batched RPC calls; a failed call is null. `strict`: only a revert is null, any other failure throws.
+ * `backup`: a second RPC that answers instead when the first one is down or limits us. */
+export async function rpc(calls, strict = false, backup = '') {
+  if (backup)
+    try {
+      return await rpc(calls, strict);
+    } catch {
+      return rpcFrom(backup, calls, strict);
+    }
+  return rpcFrom(PUBLIC_RPC, calls, strict);
+}
+async function rpcFrom(url, calls, strict) {
   const out = [];
   for (let i = 0; i < calls.length; i += 25) {
     const part = calls.slice(i, i + 25);
-    const answers = await post(PUBLIC_RPC, part.map(([method, params], id) => ({ jsonrpc: '2.0', id, method, params })));
+    const answers = await post(url, part.map(([method, params], id) => ({ jsonrpc: '2.0', id, method, params })));
     if (!Array.isArray(answers)) throw new Error('RPC');
     if (strict && (answers.length < part.length || answers.some(a => a.error && a.error.code !== 3 && !/revert/i.test(a.error.message ?? '')))) throw new Error('RPC');
     const byId = new Map(answers.map(a => [a.id, a.result ?? null]));
@@ -140,7 +174,7 @@ export function ledger({ incoming, outgoing, paid }) {
       p.qty += e.qty;
       p.bought += e.qty;
       p.eth += eth;
-      p.buys.push({ at: e.at, block: e.block, eth, qty: e.qty });
+      p.buys.push({ at: e.at, block: e.block, eth, qty: e.qty, hash: String(e.hash).toLowerCase() });
     } else if (p) {
       p.qty -= e.qty;
       if (p.qty < p.bought * 0.002) open.delete(e.token);
@@ -165,32 +199,34 @@ export function readLaunch(log) {
   const words = log.data.slice(2).match(/.{64}/g);
   return {
     curve: '0x' + log.topics[2].slice(26),
-    // Only ETH-quoted curves can be priced from the curve; the rest goes through DexScreener.
+    // Curves quoted in ETH or in USDG can be priced from the curve; the rest goes through DexScreener.
     target: words[0].slice(24) === ZERO ? units(BigInt('0x' + words[2]), 18) : null,
+    usd: words[0].slice(24).toLowerCase() === USDG ? units(BigInt('0x' + words[2]), 6) : null,
   };
 }
 /** ETH price of one token on the curve: constant product, virtual reserves target/2.5 × 1e9. */
 export const curvePrice = (target, left) => ((target / 2.5) * 1e9) / left ** 2;
 
 /** Balances, supplies and prices of the positions, plus the wallet's ETH. */
-export async function quote(config, positions, curves) {
+export async function quote(config, positions, curves, ethUsdPromise) {
   const calls = [['eth_getBalance', [config.wallet, 'latest']]];
   for (const p of positions) {
     const curve = curves[p.token]?.curve;
     calls.push(call(p.token, '0x70a08231' + pad(config.wallet)), call(p.token, '0x18160ddd'));
     calls.push(call(p.token, '0x70a08231' + pad(curve ?? p.token)));
   }
-  const answers = await rpc(calls, true);
+  const answers = await rpc(calls, true, `https://robinhood-mainnet.g.alchemy.com/v2/${config.key}`);
+  const ethUsd = await ethUsdPromise;
   let complete = true;
   const rows = positions.map((p, i) => {
     const [balance, supply, left] = answers.slice(1 + i * 3, 4 + i * 3).map(big);
     const info = curves[p.token];
-    const onCurve = info?.target && left !== null && left > 0n ? units(left, p.decimals) : null;
+    const onCurve = (info?.target || info?.usd) && left !== null && left > 0n ? units(left, p.decimals) : null;
     return {
       ...p,
       balance: units(balance, p.decimals),
       supply: units(supply, p.decimals),
-      priceEth: onCurve ? curvePrice(info.target, onCurve) : null,
+      priceEth: !onCurve ? null : info.target ? curvePrice(info.target, onCurve) : ethUsd ? curvePrice(info.usd, onCurve) / ethUsd : null,
       phase: onCurve ? 'curve' : 'pool',
     };
   });
@@ -199,7 +235,7 @@ export async function quote(config, positions, curves) {
   for (let i = 0; i < pool.length; i += 30) {
     try {
       const list = await getJson('https://api.dexscreener.com/tokens/v1/robinhood/' + pool.slice(i, i + 30).join(','));
-      for (const [token, price] of bestPools(list)) pairs.set(token, price);
+      for (const [token, price] of bestPools(list, ethUsd)) pairs.set(token, price);
     } catch {
       complete = false; // those tokens show no price this time
     }
@@ -207,14 +243,15 @@ export async function quote(config, positions, curves) {
   for (const row of rows) row.priceEth ??= pairs.get(row.token) ?? null;
   return { balanceEth: units(big(answers[0]), 18), rows, complete };
 }
-/** Price in ETH from each token's deepest ETH pool. */
-export function bestPools(list) {
+/** Price in ETH from each token's deepest ETH or USDG pool. */
+export function bestPools(list, ethUsd = null) {
   const best = new Map();
   for (const p of Array.isArray(list) ? list : []) {
     const token = String(p.baseToken?.address ?? '').toLowerCase();
-    const price = Number(p.priceNative);
+    const dollars = /^USDG$/i.test(p.quoteToken?.symbol ?? '') && String(p.quoteToken?.address).toLowerCase() === '0x' + USDG;
+    const price = dollars ? (ethUsd ? Number(p.priceNative) / ethUsd : 0) : Number(p.priceNative);
     const depth = Number(p.liquidity?.usd ?? 0);
-    if (!/^(W?ETH)$/i.test(p.quoteToken?.symbol ?? '') || !(price > 0)) continue;
+    if (!(dollars || /^(W?ETH)$/i.test(p.quoteToken?.symbol ?? '')) || !(price > 0)) continue;
     if (!best.has(token) || best.get(token).depth < depth) best.set(token, { price, depth });
   }
   return new Map([...best].map(([token, b]) => [token, b.price]));
@@ -239,8 +276,9 @@ export async function ethUsdAt(ms) {
   return candle ? (candle[1] + candle[2]) / 2 : null;
 }
 
-/** What a card shows; null where something is not known. `rates`: buy time -> ETH price. */
-export function view(row, rates, ethUsd) {
+/** What a card shows; null where something is not known. `rates`: buy time -> ETH price. The entry
+ * market cap uses `supply`, the supply when the position was first seen, so it never moves afterwards. */
+export function view(row, rates, ethUsd, supply = row.supply) {
   const avg = row.eth / row.bought;
   const value = row.priceEth === null || row.balance === null ? null : row.priceEth * row.balance;
   const cost = avg * row.qty;
@@ -250,7 +288,7 @@ export function view(row, rates, ethUsd) {
     cost,
     pnl: value === null ? null : value - cost,
     pct: value === null ? null : (value / cost - 1) * 100,
-    entryMc: row.supply && usd.every(u => u !== null) ? (usd.reduce((a, b) => a + b, 0) / row.bought) * row.supply : null,
+    entryMc: supply && usd.every(u => u !== null) ? (usd.reduce((a, b) => a + b, 0) / row.bought) * supply : null,
     nowMc: row.supply && row.priceEth && ethUsd ? row.priceEth * ethUsd * row.supply : null,
     left: Math.min(100, (row.qty / row.bought) * 100),
     // Some scam tokens lower a holder's balance without any transfer.

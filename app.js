@@ -1,4 +1,4 @@
-import { buyersBefore, ethUsdAt, ethUsdNow, fetchNames, findCurve, ledger, parseNames, parseSetup, pickCopied, quote, transfers, usdCzkNow, view } from './core.js?v=10';
+import { buyersBefore, ethUsdAt, ethUsdNow, fetchFeed, findCurve, fromFeed, ledger, parseNames, parseSetup, pickCopied, quote, transfers, usdCzkNow, view } from './core.js?v=11';
 
 const POLL_MS = 10_000;
 const $ = id => document.getElementById(id);
@@ -26,15 +26,19 @@ function withNames(setup) {
   return setup && !setup.names && saved?.names && saved.wallet === setup.wallet ? { ...setup, names: saved.names } : setup;
 }
 const labels = store.get('labels', {}); // address -> { name, sure }, named by hand on this phone
-let remote = store.get('remote', {}); // names from TradeWiz, published encrypted by the Mac
-let remoteAt = 0;
+let remote = store.get('remote', {}); // names from TradeWiz, published encrypted by the server
+let feed = store.get('feed', null); // the last readable feed; an outage never takes it away
+let feedTried = 0;
 const before = store.get('before', {}); // who bought right before each of our buys
 const prefs = store.get('prefs', { sort: 'time', unit: 'eth' });
 if (prefs.sort !== 'pnl') prefs.sort = 'time';
 const hidden = new Set(store.get('hidden', []));
 const kept = new Set(store.get('kept', [])); // put back by hand although nobody prices it
 const rates = store.get('rates', {}); // ETH price at each buy
+const supplies = store.get('supplies', {}); // supply when first seen, so the entry MC stays put
 const curves = store.get('curves', {}); // launch of each token; neither ever changes
+// Saved before curves quoted in dollars were understood: look again.
+for (const [token, c] of Object.entries(curves)) if (c && c.target === null && c.usd === undefined) delete curves[token];
 const history = { incoming: new Map(), outgoing: new Map(), paid: new Map(), block: 0 };
 const cards = new Map();
 let rows = [];
@@ -113,17 +117,38 @@ async function loadFacts(positions) {
   store.set('curves', curves);
   store.set('rates', rates);
 }
-async function loadNames() {
-  if (Date.now() - remoteAt < 300000) return;
-  remoteAt = Date.now();
+/** Takes over what the feed fixed about the buys. A value this phone already has stays, so nothing jumps. */
+function pin(positions) {
+  let changed = false;
+  for (const p of positions) {
+    const known = fromFeed(feed, p);
+    p.buys.forEach((b, i) => {
+      if (!rates[b.at] && known.rates[i]) changed = !!(rates[b.at] = known.rates[i]);
+    });
+    const supply = supplies[p.token] ?? known.supply ?? p.supply;
+    if (supply && supplies[p.token] !== supply) changed = !!(supplies[p.token] = supply);
+  }
+  if (!changed) return;
+  store.set('rates', rates);
+  store.set('supplies', supplies);
+}
+/** Every two minutes; every minute while a fresh buy is still missing in it. */
+async function loadFeed() {
+  const fresh = rows.some(r => Date.now() - r.buys.at(-1).at < 900000 && !feed?.tokens[r.token]?.buys[r.buys.at(-1).hash]);
+  if (Date.now() - feedTried < (fresh ? 60000 : 120000)) return;
+  feedTried = Date.now();
   try {
-    const list = await fetchNames(config.key, Math.floor(remoteAt / 300000));
-    if (JSON.stringify(list) === JSON.stringify(remote)) return;
-    remote = list;
+    const next = await fetchFeed(config.key);
+    if (feed && next.at <= feed.at) return;
+    feed = next;
+    remote = feed.names;
+    store.set('feed', feed);
     store.set('remote', remote);
+    pin(rows);
+    render();
     for (const [token, node] of cards) if (node.querySelector('details').open) showCopied(token, node);
   } catch {
-    /* the last known names stay */
+    /* the last known feed stays */
   }
 }
 async function loadCzk() {
@@ -141,15 +166,17 @@ async function poll() {
   busy = true;
   clearTimeout(timer);
   loadCzk();
-  loadNames();
+  loadFeed();
   try {
     const positions = await loadHistory();
+    pin(positions);
     let priceOk = true;
     const price = ethUsdNow().catch(() => ((priceOk = false), ethUsd));
     const missing = positions.some(p => !(p.token in curves) || p.buys.some(b => !rates[b.at]));
     const show = async () => {
-      const result = await quote(config, positions, curves);
+      const result = await quote(config, positions, curves, price);
       ({ rows, balanceEth, complete } = result);
+      pin(rows);
       ethUsd = await price;
       lastOk = Date.now();
       failure = complete && priceOk ? '' : 'Některé ceny se nepodařilo načíst. Zkouším to znovu.';
@@ -181,6 +208,12 @@ async function showCopied(token, node) {
   const line = node.querySelector('.who');
   const row = rows.find(r => r.token === token);
   if (!row || line.querySelector('form')) return;
+  const exact = fromFeed(feed, row).copied;
+  if (exact) {
+    const wallets = exact.map(a => copiedWallet(a, () => showCopied(token, node), line));
+    line.replaceChildren(...(wallets.length ? ['Kopie:', ...wallets] : ['Ruční nákup']));
+    return;
+  }
   if (!line.textContent) line.textContent = 'Kopie: hledám…';
   try {
     const found = new Set();
@@ -270,6 +303,7 @@ function createCard(token) {
   return node;
 }
 function updateCard(node, row, v) {
+  const { sold } = fromFeed(feed, row);
   const q = s => node.querySelector(s);
   put(q('h2'), row.symbol || row.token.slice(0, 8));
   put(q('.pct'), v.pct == null ? '—' : sign(v.pct, cz(v.pct, Math.abs(v.pct) >= 1000 ? 0 : 1) + ' %'), tone(v.pct));
@@ -281,7 +315,8 @@ function updateCard(node, row, v) {
     (v.value == null ? 'Cena nedostupná, koupeno za ' : money(v.value) + ' z ') +
       money(v.cost) +
       (v.left < 99.5 ? ` · zbývá ${cz(v.left, 0)} %` : '') +
-      (row.buys.length > 1 ? ` · nákupů: ${row.buys.length}` : ''),
+      (row.buys.length > 1 ? ` · nákupů: ${row.buys.length}` : '') +
+      (sold > 0 ? ` · prodáno za ${money(sold)}` : ''),
   );
   put(q('.ago'), ago(v.at));
   put(q('.in'), 'za ' + money(v.cost));
@@ -289,7 +324,7 @@ function updateCard(node, row, v) {
   q('.warn').hidden = !v.wiped;
 }
 function render() {
-  const all = rows.map(row => ({ row, v: view(row, rates, ethUsd) }));
+  const all = rows.map(row => ({ row, v: view(row, rates, ethUsd, supplies[row.token] ?? row.supply) }));
   const key = ({ v }) => (prefs.sort === 'pnl' ? v.pct : v.at) ?? -Infinity;
   // Old tokens nobody prices any more are folded away; a fresh one stays in sight even without a price.
   const folded = ({ row, v }) => hidden.has(row.token) || (!kept.has(row.token) && v.value == null && Date.now() - v.at > 3 * 86400000);
@@ -335,6 +370,11 @@ function renderStatus() {
   const off = stale || !!failure || !navigator.onLine;
   put($('status'), off ? 'offline' : lastOk ? 'živě' : 'načítám', off ? 'down' : lastOk ? 'up' : '');
   $('status').title = $('status').textContent;
+  // The server signs in every half hour even when nothing changed.
+  const feedMin = feed ? Math.round((Date.now() - feed.at) / 60000) : null;
+  const feedOld = feedMin !== null && feedMin > 45 && navigator.onLine;
+  $('feed').hidden = !feedOld;
+  if (feedOld) put($('feed'), `TradeWiz naposledy ${age(feed.at)}. Pozice, ceny i MC běží dál z blockchainu.`);
   $('error').hidden = !failure;
   put($('error'), failure);
 }

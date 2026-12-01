@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bestPools, curvePrice, ledger, openNames, parseNames, parseSetup, pickCopied, recipients, view } from '../core.js';
+import { bestPools, curvePrice, fromFeed, ledger, openFeed, parseNames, parseSetup, pickCopied, readLaunch, recipients, rpc, view } from '../core.js';
 
 const A = '0x' + 'a'.repeat(40);
 const move = (hash, block, qty, token = A) => ({
@@ -64,18 +64,60 @@ test('the copied wallet is the one that received the token just before', () => {
   assert.deepEqual(pickCopied(two, x => x === a('5')), { addresses: [a('5')], sole: false, others: true });
 });
 
-test('the published names open only with the right key', async () => {
+test('the feed opens only with the right key and in the right shape', async () => {
   const { subtle } = globalThis.crypto;
   const utf8 = s => new TextEncoder().encode(s);
   const seal = async (text, secret) => {
     const base = await subtle.importKey('raw', utf8(secret), 'HKDF', false, ['deriveKey']);
-    const key = await subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: utf8('pozice'), info: utf8('names-v1') }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+    const key = await subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: utf8('pozice'), info: utf8('feed-v1') }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const data = await subtle.encrypt({ name: 'AES-GCM', iv }, key, utf8(text));
     return { v: 1, iv: Buffer.from(iv).toString('base64'), data: Buffer.from(data).toString('base64') };
   };
-  const file = await seal(`${A} Jméno ž\n0x${'b'.repeat(40)}\nbad\n\n\n`, 'secret-one');
-  assert.deepEqual(await openNames(file, 'secret-one'), { [A]: 'Jméno ž', ['0x' + 'b'.repeat(40)]: '' });
-  await assert.rejects(openNames(file, 'secret-two'));
-  await assert.rejects(openNames({ ...file, data: 'AAAA' + file.data.slice(4) }, 'secret-one'));
+  const feed = { v: 1, at: 5, names: { [A]: 'Jméno ž' }, tokens: {} };
+  const file = await seal(JSON.stringify(feed) + '   \n', 'secret-one');
+  assert.deepEqual(await openFeed(file, 'secret-one'), feed);
+  await assert.rejects(openFeed(file, 'secret-two'));
+  await assert.rejects(openFeed({ ...file, data: 'AAAA' + file.data.slice(4) }, 'secret-one'));
+  await assert.rejects(seal('{"v":2}', 'secret-one').then(f => openFeed(f, 'secret-one')));
+});
+test('the feed names the copied wallet only when it knows every buy', () => {
+  const [row] = ledger({ incoming: [move('0xA', 100, 100), move('0xB', 200, 100)], outgoing: [], paid: [pay('0xA', 0.1), pay('0xB', 0.1)] });
+  const token = { supply: String(10n ** 27n), buys: { '0xa': ['0x1', 2000] }, sells: [[10_000, 5], [300_000, 0.25]] };
+  const feed = { v: 1, at: 1, names: {}, tokens: { [A]: token } };
+  const half = fromFeed(feed, row);
+  assert.deepEqual([half.copied, half.rates, half.supply, half.sold], [null, [2000, null], 1e9, 0.25]); // an older sell belongs to an earlier position
+  token.buys['0xb'] = ['0x1', null];
+  assert.deepEqual(fromFeed(feed, row).copied, ['0x1']);
+  token.buys = { '0xa': ['', 1], '0xb': ['', 1] };
+  assert.deepEqual(fromFeed(feed, row).copied, []);
+  assert.deepEqual(fromFeed(null, row), { copied: null, sold: 0, supply: null, rates: [null, null] });
+});
+test('the entry market cap does not move with the current supply or an outage of the prices', () => {
+  const [p] = ledger({ incoming: [move('1', 1, 100)], outgoing: [], paid: [pay('1', 0.1)] });
+  const row = { ...p, balance: 100, supply: 5e8, priceEth: null };
+  assert.equal(view(row, { 1000: 1000 }, null, 1e9).entryMc, 1e9);
+  assert.equal(view({ ...row, supply: null }, { 1000: 1000 }, null, 1e9).entryMc, 1e9);
+});
+test('a second RPC answers when the first one is down', async t => {
+  const asked = [];
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    asked.push(new URL(url).host);
+    if (asked.length === 1) throw new TypeError('Failed to fetch');
+    return new Response(JSON.stringify(JSON.parse(body).map(({ id }) => ({ id, result: '0x1' }))));
+  });
+  assert.deepEqual(await rpc([['eth_call', []]], true, 'https://backup.example/x'), ['0x1']);
+  assert.deepEqual(asked, ['rpc.mainnet.chain.robinhood.com', 'backup.example']);
+  asked.length = 0;
+  await assert.rejects(rpc([['eth_call', []]], true));
+});
+test('a token quoted in USDG is priced from its curve and from its pool', () => {
+  const word = v => BigInt(v).toString(16).padStart(64, '0');
+  const usdg = '0x5fc5360d0400a0fd4f2af552add042d716f1d168';
+  const info = readLaunch({ topics: ['', '', '0x' + word('0x' + 'c'.repeat(40))], data: '0x' + word(usdg) + word(0) + word(7225722000n) });
+  assert.deepEqual([info.target, info.usd], [null, 7225.722]);
+  const pool = quoteToken => [{ baseToken: { address: A }, quoteToken, priceNative: '0.002', liquidity: { usd: 5 } }];
+  assert.equal(bestPools(pool({ symbol: 'USDG', address: usdg }), 2000).get(A), 0.000001);
+  assert.equal(bestPools(pool({ symbol: 'USDG', address: usdg })).size, 0);
+  assert.equal(bestPools(pool({ symbol: 'USDG', address: A }), 2000).size, 0); // a lookalike
 });

@@ -2,7 +2,7 @@
 <html lang="cs">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'self' https://rpc.mainnet.chain.robinhood.com https://robinhood-mainnet.g.alchemy.com https://api.dexscreener.com https://api.exchange.coinbase.com https://api.coinbase.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'self' https://rpc.mainnet.chain.robinhood.com https://robinhood-mainnet.g.alchemy.com https://api.dexscreener.com https://api.exchange.coinbase.com https://api.coinbase.com https://api.github.com https://raw.githubusercontent.com">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
@@ -12,7 +12,7 @@
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <!-- Raise v in all three places (style, app, core in app.js) with every change, or phones mix old and new files. -->
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11">
 <title>Pozice</title>
 </head>
 <body>
@@ -40,6 +40,7 @@
     <div class="seg" id="unit" role="group" aria-label="Měna zisku"><button data-v="eth">ETH</button><button data-v="usd">USD</button></div>
   </div>
   <p id="error" role="alert" hidden></p>
+  <p id="feed" class="muted" hidden></p>
   <section id="list"></section>
   <p id="empty" class="muted" hidden>Nic nedržíš.</p>
   <button id="toggle-hidden" hidden></button>
@@ -60,6 +61,6 @@
     <p class="warn" hidden>Na walletce je méně tokenů, než jsi koupil. Token mohl zůstatek smazat.</p>
   </article>
 </template>
-<script src="app.js?v=10" type="module"></script>
+<script src="app.js?v=11" type="module"></script>
 </body>
 </html>
